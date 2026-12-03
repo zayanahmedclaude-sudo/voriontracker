@@ -13,3 +13,4 @@ server
 scripts/migrate.js
 scripts/db_inspect.js
 scripts/debug-*.js
+agent-tauri
