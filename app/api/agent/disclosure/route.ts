@@ -1,20 +1,48 @@
 import { NextRequest } from 'next/server';
 import { requireAuth, ok, err } from '@/lib/api';
-import { sql } from '@/lib/db';
+import { sql, queryRows } from '@/lib/db';
 import { ensureMonitoringSchema } from '@/lib/schema';
 import { agentOk } from '@/lib/agent-version';
+import { isMissingSchema } from '@/lib/access';
+import { LEGACY_NOTICE_TEXT, LEGACY_NOTICE_VERSION, loadNotices } from '@/lib/compliance';
+import { DEFAULT_WORKSPACE_ID } from '@/lib/workforce-jobs';
+import { tenantRoute } from '@/lib/tenant-context';
 
-const NOTICE_VERSION = '2026-07-26';
-const NOTICE_TEXT = 'This company-owned device is monitored for company data protection purposes. Activity such as app usage, screenshots, file and transfer metadata, and device security events may be recorded and reviewed by authorized company personnel.';
+// The monitoring notice the desktop app shows before tracking starts.
+// After migrations/20261212_insights.sql the text is the latest version in
+// Privacy & compliance → Notices (version 1 keeps the version string the app
+// already knows); before it, the built-in notice below. Acknowledging also
+// records the person's consent to that version (monitoring_consents).
 
-export async function GET(req: NextRequest) {
-  const user = requireAuth(req);
+const NOTICE_VERSION = LEGACY_NOTICE_VERSION;
+const NOTICE_TEXT = LEGACY_NOTICE_TEXT;
+
+type Shown = { text: string; label: string; version: number | null };
+
+/** The notice to show: the latest published version, or the built-in one before the migration. */
+async function currentNotice(asked?: unknown): Promise<Shown> {
+  let notices = null;
+  try {
+    notices = await loadNotices(DEFAULT_WORKSPACE_ID);
+  } catch (e) {
+    console.warn('[disclosure] notice lookup failed:', (e as Error)?.message || e);
+  }
+  if (!notices?.length) return { text: NOTICE_TEXT, label: NOTICE_VERSION, version: null };
+  // An acknowledgment names the version the app showed; fall back to the latest.
+  const label = String(asked ?? '').trim();
+  const n = (label && notices.find((x) => x.label === label)) || notices[0];
+  return { text: n.body, label: n.label, version: n.version };
+}
+
+export const GET = tenantRoute(async function GET(req: NextRequest) {
+  const user = await requireAuth(req);
   if ('status' in user) return user;
   await ensureMonitoringSchema();
 
   const deviceId = String(new URL(req.url).searchParams.get('deviceId') || '').trim();
   if (!deviceId) return err('deviceId is required', 400);
 
+  const notice = await currentNotice();
   const rows = await sql`
     SELECT disclosure_acknowledged_at, disclosure_version
     FROM device_registrations
@@ -24,15 +52,15 @@ export async function GET(req: NextRequest) {
   const record = rows?.[0];
 
   return agentOk(req, user, {
-    noticeText: NOTICE_TEXT,
-    noticeVersion: NOTICE_VERSION,
-    acknowledged: Boolean(record?.disclosure_acknowledged_at && record?.disclosure_version === NOTICE_VERSION),
+    noticeText: notice.text,
+    noticeVersion: notice.label,
+    acknowledged: Boolean(record?.disclosure_acknowledged_at && record?.disclosure_version === notice.label),
     acknowledgedAt: record?.disclosure_acknowledged_at ?? null,
   });
-}
+});
 
-export async function POST(req: NextRequest) {
-  const user = requireAuth(req);
+export const POST = tenantRoute(async function POST(req: NextRequest) {
+  const user = await requireAuth(req);
   if ('status' in user) return user;
   await ensureMonitoringSchema();
 
@@ -46,6 +74,8 @@ export async function POST(req: NextRequest) {
 
   if (!deviceId) return err('deviceId is required', 400);
 
+  const notice = await currentNotice(body?.noticeVersion);
+
   await sql`
     INSERT INTO device_registrations (
       device_id, employee_id, hostname, os_platform, os_version, app_version,
@@ -54,7 +84,7 @@ export async function POST(req: NextRequest) {
     )
     VALUES (
       ${deviceId}, ${user.sub}, ${hostname}, ${osPlatform}, ${osVersion}, ${appVersion},
-      ${installScope}, NOW(), ${user.sub}, ${NOTICE_VERSION}, TRUE, NOW(), NOW()
+      ${installScope}, NOW(), ${user.sub}, ${notice.label}, TRUE, NOW(), NOW()
     )
     ON CONFLICT (device_id) DO UPDATE SET
       employee_id = EXCLUDED.employee_id,
@@ -75,8 +105,23 @@ export async function POST(req: NextRequest) {
     INSERT INTO device_monitoring_acknowledgments (
       device_id, employee_id, hostname, notice_text, notice_version
     )
-    VALUES (${deviceId}, ${user.sub}, ${hostname}, ${NOTICE_TEXT}, ${NOTICE_VERSION})
+    VALUES (${deviceId}, ${user.sub}, ${hostname}, ${notice.text}, ${notice.label})
   `;
 
-  return agentOk(req, user, { ok: true, noticeVersion: NOTICE_VERSION });
-}
+  // Consent to this notice version (first acceptance per person and version is kept).
+  if (notice.version != null) {
+    try {
+      await queryRows(
+        `INSERT INTO monitoring_consents (workspace_id, employee_id, notice_version, device_id, source)
+         VALUES ($1, $2, $3, $4, 'agent')
+         ON CONFLICT (workspace_id, employee_id, notice_version)
+         DO UPDATE SET device_id = COALESCE(monitoring_consents.device_id, EXCLUDED.device_id)`,
+        [DEFAULT_WORKSPACE_ID, user.sub, notice.version, deviceId],
+      );
+    } catch (e) {
+      if (!isMissingSchema(e)) console.warn('[disclosure] consent not recorded:', (e as Error)?.message || e);
+    }
+  }
+
+  return agentOk(req, user, { ok: true, noticeVersion: notice.label });
+});

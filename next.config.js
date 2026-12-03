@@ -49,6 +49,23 @@ output: 'standalone',
     remotePatterns: process.env.R2_PUBLIC_URL ? [{ protocol: 'https', hostname: new URL(process.env.R2_PUBLIC_URL).hostname }] : [],
   },
   serverExternalPackages: ['bcryptjs'],
+  // Shiftora route names (prototype). Old links keep working; temporary
+  // redirects so the old paths can be reused later (e.g. /security for
+  // the workspace security settings page).
+  async redirects() {
+    return [
+      ['/dashboard', '/home'],
+      ['/flags', '/review'],
+      ['/access-logs', '/audit'],
+      ['/security', '/policies'],
+      ['/device-alerts', '/incidents'],
+      ['/users', '/people'],
+      ['/departments', '/teams'],
+      ['/download', '/deploy'],
+      // Payroll was removed from the product.
+      ['/payroll', '/timesheets'],
+    ].map(([source, destination]) => ({ source, destination, permanent: false }));
+  },
   async headers() {
     return [
       {

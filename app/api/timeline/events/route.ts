@@ -3,8 +3,9 @@ import { requireAuth, ok, err } from '@/lib/api';
 import { attemptPolicy, captureLocation, recordTimelineEvent } from '@/lib/timeline-service';
 import { isAgentTrackedRole, normalizeRole } from '@/lib/roles';
 import { resolveIngestTime } from '@/lib/ingest-time';
-export async function POST(req: NextRequest) {
-  const user = requireAuth(req); if ('status' in user) return user;
+import { tenantRoute } from '@/lib/tenant-context';
+export const POST = tenantRoute(async function POST(req: NextRequest) {
+  const user = await requireAuth(req); if ('status' in user) return user;
   if(!isAgentTrackedRole(normalizeRole(user.role)))return err('This account is not tracked',403);
   try {
     const body = await req.json();
@@ -24,4 +25,4 @@ export async function POST(req: NextRequest) {
     await recordTimelineEvent(user.sub,{at:timing.effectiveAt,key:body.key,kind:body.type.startsWith('idle')?'idle':'app',label:({app_open:'App opened',app_close:'App closed',idle_start:'Idle detected',idle_end:'Idle ended'} as Record<string,string>)[body.type],detail:`${body.app}${Number.isFinite(pct) ? ` · ${Math.max(0,Math.min(100,pct))}% activity` : ''}${body.type.startsWith('app')?' · Foreground app usage':''}`,durationMinutes:duration,metadata:{source:'agent',app:body.app,deviceAt:timing.deviceAt,receivedAt:timing.receivedAt,clockSkewSeconds:timing.clockSkewSeconds,timeCorrected:timing.corrected}});
     return ok({ok:true,timeCorrected:timing.corrected,serverTime:timing.receivedAt});
   } catch (e: any) { console.error('Timeline event failed',e.message); return err('Unable to record timeline event',500); }
-}
+});

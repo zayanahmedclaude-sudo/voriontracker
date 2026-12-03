@@ -7,25 +7,27 @@ import { useRouter } from 'next/navigation';
 import { normalizeRole } from '@/lib/roles';
 import { useAuthStore } from '@/store/auth';
 import type { HealthReport } from '@/lib/health';
+import { Icon } from '@/components/ui';
+import { useTimeDisplay } from '@/lib/useTimeDisplay';
 
 type Report = HealthReport & { grafanaUrl: string | null };
 
 const REFRESH_MS = 30_000;
 
 const COLORS = {
-  panel: '#FFFFFF',
-  border: 'rgba(10,10,10,.10)',
-  text: '#0A0A0A',
-  muted: 'rgba(10,10,10,.58)',
-  faint: 'rgba(10,10,10,.38)',
-  accent: '#0050B0',
-  ok: '#067647',
-  okSoft: 'rgba(6,118,71,.08)',
-  warn: '#B54708',
-  warnSoft: 'rgba(181,71,8,.08)',
-  bad: '#B42318',
-  badSoft: 'rgba(180,35,24,.08)',
-  track: 'rgba(10,10,10,.06)',
+  panel: 'var(--s1)',
+  border: 'var(--line)',
+  text: 'var(--ink)',
+  muted: 'var(--ink2)',
+  faint: 'var(--mute)',
+  accent: 'var(--lime)',
+  ok: 'var(--green)',
+  okSoft: '#16261A',
+  warn: 'var(--amber)',
+  warnSoft: '#2A2213',
+  bad: '#FF9A9A',
+  badSoft: '#2C1618',
+  track: 'var(--s3)',
 };
 
 const CAPTURE_ALERT_LABELS: Record<string, string> = {
@@ -44,21 +46,16 @@ function tone(state: 'ok' | 'warn' | 'bad' | 'none') {
 }
 
 function Pill({ state, label }: { state: 'ok' | 'warn' | 'bad' | 'none'; label: string }) {
-  const t = tone(state);
-  return (
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '3px 10px', borderRadius: 999, fontSize: 12, fontWeight: 700, color: t.color, background: t.background, whiteSpace: 'nowrap' }}>
-      <span style={{ width: 7, height: 7, borderRadius: 999, background: t.color }} />
-      {label}
-    </span>
-  );
+  const cls = state === 'ok' ? 'g' : state === 'warn' ? 'a' : state === 'bad' ? 'r' : 'n';
+  return <span className={`pill ${cls}`}><span className="dot" style={{ background: 'currentColor' }} />{label}</span>;
 }
 
 function Panel({ title, children, aside }: { title: string; children: React.ReactNode; aside?: React.ReactNode }) {
   return (
-    <section style={{ background: COLORS.panel, border: `1px solid ${COLORS.border}`, borderRadius: 14, padding: 18, minWidth: 0 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 14 }}>
-        <h2 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: COLORS.text }}>{title}</h2>
-        {aside}
+    <section className="card pad" style={{ minWidth: 0 }}>
+      <div className="row" style={{ justifyContent: 'space-between', marginBottom: 14 }}>
+        <h2>{title}</h2>
+        {aside && <span className="note">{aside}</span>}
       </div>
       {children}
     </section>
@@ -66,28 +63,25 @@ function Panel({ title, children, aside }: { title: string; children: React.Reac
 }
 
 function Stat({ label, value, hint, state = 'none' }: { label: string; value: React.ReactNode; hint?: string; state?: 'ok' | 'warn' | 'bad' | 'none' }) {
-  const color = state === 'none' ? COLORS.text : tone(state).color;
+  const color = state === 'ok' ? undefined : state === 'warn' ? 'var(--amber)' : state === 'bad' ? '#FF9A9A' : undefined;
   return (
     <div style={{ minWidth: 0 }}>
-      <div style={{ fontSize: 12, color: COLORS.muted, marginBottom: 4 }}>{label}</div>
-      <div style={{ fontSize: 22, fontWeight: 700, color, fontVariantNumeric: 'tabular-nums' }}>{value}</div>
-      {hint && <div style={{ fontSize: 11, color: COLORS.faint, marginTop: 2 }}>{hint}</div>}
+      <div className="note">{label}</div>
+      <div className="disp" style={{ fontSize: 19, fontWeight: 600, color }}>{value}</div>
+      {hint && <div className="note">{hint}</div>}
     </div>
   );
 }
 
 function Meter({ label, pct }: { label: string; pct: number | null }) {
-  const state = pct === null ? 'none' : pct >= 90 ? 'bad' : pct >= 75 ? 'warn' : 'ok';
-  const color = state === 'none' ? COLORS.faint : tone(state).color;
+  const color = pct === null ? 'var(--line2)' : pct >= 90 ? 'var(--red)' : pct >= 75 ? 'var(--amber)' : 'var(--lime)';
   return (
     <div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 6 }}>
-        <span style={{ color: COLORS.muted }}>{label}</span>
-        <span style={{ fontWeight: 700, color, fontVariantNumeric: 'tabular-nums' }}>{pct === null ? '—' : `${pct.toFixed(1)}%`}</span>
+      <div className="row" style={{ justifyContent: 'space-between', fontSize: 13 }}>
+        <span>{label}</span>
+        <span className="mono">{pct === null ? '—' : `${pct.toFixed(0)}%`}</span>
       </div>
-      <div style={{ height: 8, borderRadius: 999, background: COLORS.track, overflow: 'hidden' }}>
-        <div style={{ width: `${Math.min(100, Math.max(0, pct ?? 0))}%`, height: '100%', background: color, borderRadius: 999 }} />
-      </div>
+      <div className="bar" style={{ width: '100%', height: 8, marginTop: 6 }}><i style={{ width: `${Math.min(100, Math.max(0, pct ?? 0))}%`, background: color }} /></div>
     </div>
   );
 }
@@ -110,14 +104,12 @@ function fmtAgo(value: string | null | undefined) {
   return `${Math.round(seconds / 3600)}h ago`;
 }
 
-function fmtTime(value: string) {
-  return new Date(value).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' });
-}
 
-const th: React.CSSProperties = { textAlign: 'left', fontSize: 11, fontWeight: 700, color: COLORS.muted, textTransform: 'uppercase', letterSpacing: '.04em', padding: '8px 10px', borderBottom: `1px solid ${COLORS.border}` };
-const td: React.CSSProperties = { fontSize: 13, color: COLORS.text, padding: '10px', borderBottom: `1px solid ${COLORS.border}`, verticalAlign: 'top' };
+const th: React.CSSProperties = {};
+const td: React.CSSProperties = {};
 
 export default function HealthPage() {
+  const display = useTimeDisplay();
   const router = useRouter();
   const { token, user } = useAuthStore();
   const canView = normalizeRole(user?.role) === 'superadmin';
@@ -126,7 +118,7 @@ export default function HealthPage() {
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    if (user && !canView) router.replace('/dashboard');
+    if (user && !canView) router.replace('/home');
   }, [canView, router, user]);
 
   const load = useCallback(async () => {
@@ -172,27 +164,21 @@ export default function HealthPage() {
   const shotsState = fleet ? (fleet.checkedIn > 0 && fleet.screenshotsLast10m === 0 ? 'bad' : 'ok') : 'none';
 
   return (
-    <div style={{ padding: '24px 16px', maxWidth: 1280, margin: '0 auto', display: 'grid', gap: 16 }}>
-      <header style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+    <div style={{ display: 'grid', gap: 18 }}>
+      <div className="ph">
         <div>
-          <h1 style={{ margin: 0, fontSize: 24, fontWeight: 700, color: COLORS.text }}>System health</h1>
-          <div style={{ fontSize: 13, color: COLORS.muted, marginTop: 4 }}>
-            {report ? `Checked ${fmtAgo(report.checkedAt)} · refreshes every 30 seconds` : 'Loading health checks…'}
-          </div>
+          <div className="sub">{report ? `Checked ${fmtAgo(report.checkedAt)} · auto-refresh every 30s` : 'Loading health checks…'}</div>
+          <h1>System health</h1>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <div className="row">
           <Pill state={overall.state} label={overall.label} />
-          {report?.grafanaUrl && (
-            <a href={report.grafanaUrl} target="_blank" rel="noreferrer" style={{ fontSize: 13, fontWeight: 600, color: COLORS.accent, textDecoration: 'none' }}>Open Grafana ↗</a>
-          )}
-          <button onClick={() => void load()} disabled={loading} style={{ border: `1px solid ${COLORS.border}`, background: COLORS.panel, borderRadius: 10, padding: '8px 14px', fontSize: 13, fontWeight: 600, cursor: loading ? 'default' : 'pointer', color: COLORS.text }}>
-            {loading ? 'Checking…' : 'Refresh'}
-          </button>
+          {report?.grafanaUrl && <a className="btn" href={report.grafanaUrl} target="_blank" rel="noreferrer">Open Grafana ↗</a>}
+          <button type="button" className="btn" onClick={() => void load()} disabled={loading}><Icon name="refresh" size={14} />{loading ? 'Checking…' : 'Refresh'}</button>
         </div>
-      </header>
+      </div>
 
       {loadError && (
-        <div style={{ ...tone('bad'), borderRadius: 12, padding: '12px 16px', fontSize: 14, fontWeight: 600 }}>
+        <div className="card row" style={{ gap: 12, padding: '12px 16px', borderColor: '#4A2A2E', background: '#1E1214', color: '#FF9A9A', fontWeight: 600 }}>
           {loadError}. {report ? 'Showing the last successful check below.' : ''}
         </div>
       )}
@@ -216,7 +202,7 @@ export default function HealthPage() {
           <Panel title="Services">
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
               {report.checks.map((check) => (
-                <div key={check.name} style={{ border: `1px solid ${COLORS.border}`, borderRadius: 12, padding: 14 }}>
+                <div key={check.name} className="card" style={{ background: 'var(--bg)', padding: '12px 14px' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}>
                     <span style={{ fontSize: 13, fontWeight: 600, color: COLORS.text }}>{check.label}</span>
                     <Pill state={check.status === 'up' ? 'ok' : check.status === 'down' ? 'bad' : 'none'} label={check.status === 'up' ? 'Up' : check.status === 'down' ? 'Down' : 'Not set up'} />
@@ -229,7 +215,7 @@ export default function HealthPage() {
             </div>
           </Panel>
 
-          <Panel title="Endpoint checks" aside={<span style={{ fontSize: 12, color: COLORS.muted }}>Probed from the VPS every 30s</span>}>
+          <Panel title="Endpoint checks" aside="Probed from the VPS every 30s">
             {!prom?.configured ? (
               <div style={{ fontSize: 13, color: COLORS.muted }}>Prometheus is not connected. Set <code>PROMETHEUS_URL</code> in the API environment after running the monitoring setup.</div>
             ) : prom.error ? (
@@ -316,7 +302,7 @@ export default function HealthPage() {
             </Panel>
           </div>
 
-          <Panel title="Recent API errors" aside={<span style={{ fontSize: 12, color: COLORS.muted }}>Since the API last started</span>}>
+          <Panel title="Recent API errors" aside="Since the API last started">
             {report.runtime.recentErrors.length === 0 ? (
               <Pill state="ok" label="No errors recorded" />
             ) : (
@@ -326,7 +312,7 @@ export default function HealthPage() {
                   <tbody>
                     {report.runtime.recentErrors.map((error, index) => (
                       <tr key={`${error.at}-${index}`}>
-                        <td style={{ ...td, whiteSpace: 'nowrap', color: COLORS.muted }}>{fmtTime(error.at)}</td>
+                        <td style={{ ...td, whiteSpace: 'nowrap', color: COLORS.muted }}>{display.dateTime(error.at)}</td>
                         <td style={{ ...td, whiteSpace: 'nowrap', fontWeight: 600 }}>{error.route || '—'}</td>
                         <td style={{ ...td, wordBreak: 'break-word' }}>{error.message}</td>
                       </tr>

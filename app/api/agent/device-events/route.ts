@@ -4,6 +4,8 @@ import { sql } from '@/lib/db';
 import { ensureMonitoringSchema } from '@/lib/schema';
 import { emitSocketEvent } from '@/lib/socket';
 import { agentOk } from '@/lib/agent-version';
+import { announceIncidentIfNew, isRuleEnabled } from '@/lib/alert-rules';
+import { tenantRoute } from '@/lib/tenant-context';
 
 const MAX_BATCH = 200;
 const ALERT_DEDUP_WINDOW_MINUTES = 10;
@@ -53,8 +55,8 @@ function buildConnectionAlert(event: IncomingEvent, input: { employeeId: string;
   };
 }
 
-export async function POST(req: NextRequest) {
-  const user = requireAuth(req);
+export const POST = tenantRoute(async function POST(req: NextRequest) {
+  const user = await requireAuth(req);
   if ('status' in user) return user;
   await ensureMonitoringSchema();
 
@@ -155,6 +157,10 @@ export async function POST(req: NextRequest) {
       )
     `;
 
+    // Incidents → Alert rules: recorded above either way; a rule that is off only stops admins being told.
+    if (!(await isRuleEnabled(alert.securityEventType))) continue;
+    announceIncidentIfNew({ eventType: alert.securityEventType, employeeId: user.sub, employeeName, computerName: hostname });
+
     await emitSocketEvent('security-event', {
       id: insertedAlerts[0].id,
       employeeId: user.sub,
@@ -172,4 +178,4 @@ export async function POST(req: NextRequest) {
   }
 
   return agentOk(req, user, { ok: true, accepted: events.length }, 201);
-}
+});

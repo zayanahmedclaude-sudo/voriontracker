@@ -2,11 +2,12 @@ import { NextRequest } from 'next/server';
 import { sql } from '@/lib/db';
 import { requireAuth, err, ok } from '@/lib/api';
 import { getLiveKitRoomName, getLiveKitRoomService } from '@/lib/livekit';
+import { tenantRoute } from '@/lib/tenant-context';
 
 export const dynamic = 'force-dynamic';
 
-export async function POST(req: NextRequest) {
-  const user = requireAuth(req);
+export const POST = tenantRoute(async function POST(req: NextRequest) {
+  const user = await requireAuth(req);
   if ('status' in user) return user;
 
   const { sessionId } = await req.json();
@@ -32,4 +33,4 @@ export async function POST(req: NextRequest) {
     console.error('[live/stop] failed', error?.stack || error);
     return err(error?.message || 'Failed to stop live room', 500);
   }
-}
+});

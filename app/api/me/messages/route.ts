@@ -1,0 +1,85 @@
+import { NextRequest } from 'next/server';
+import { err, ok, requireAuth } from '@/lib/api';
+import { queryRows } from '@/lib/db';
+import { emitSocketEvent } from '@/lib/socket';
+import { tenantRoute } from '@/lib/tenant-context';
+
+export const dynamic = 'force-dynamic';
+
+// Messages addressed to the signed-in person (the alerts table), for any role:
+// employees read admin messages; admins read employees' replies.
+//   GET                      last 100
+//   POST { replyTo, body }   reply to the sender of a message
+//   PATCH { id } | { all }   mark read
+
+export const GET = tenantRoute(async function GET(req: NextRequest) {
+  const user = await requireAuth(req);
+  if ('status' in user) return user;
+  try {
+    const unreadOnly = req.nextUrl.searchParams.get('unread') === '1';
+    const rows = await queryRows(
+      `SELECT id, alert_type, title, description, metadata, COALESCE(is_read, false) AS is_read, created_at FROM alerts
+       WHERE employee_id = $1 ${unreadOnly ? 'AND NOT COALESCE(is_read, false)' : ''} ORDER BY created_at DESC LIMIT 100`,
+      [user.sub],
+    );
+    return ok(rows.map((r: any) => ({
+      id: String(r.id),
+      type: r.alert_type,
+      title: r.title,
+      body: r.description,
+      from: r.metadata?.from_name || null,
+      canReply: !!r.metadata?.from_id && r.metadata.from_id !== user.sub,
+      read: !!r.is_read,
+      at: r.created_at,
+    })));
+  } catch (e: any) {
+    console.error('GET /api/me/messages error:', e?.message || e);
+    return err('Couldn’t load messages', 500);
+  }
+});
+
+export const POST = tenantRoute(async function POST(req: NextRequest) {
+  const user = await requireAuth(req);
+  if ('status' in user) return user;
+  const body = await req.json().catch(() => ({}));
+  const text = String(body?.body ?? '').trim().slice(0, 2000);
+  if (!text) return err('Write a message first', 400);
+  try {
+    const [orig] = await queryRows(`SELECT id, metadata FROM alerts WHERE id::text = $1 AND employee_id = $2`, [String(body?.replyTo ?? ''), user.sub]);
+    if (!orig) return err('Message not found', 404);
+    const to = orig.metadata?.from_id;
+    if (!to || to === user.sub) return err('This message can’t be replied to. It was sent before replies were possible.', 400);
+    const [recipient] = await queryRows(`SELECT id FROM public.profiles WHERE id = $1 AND COALESCE(account_status, 'active') = 'active'`, [to]);
+    if (!recipient) return err('The sender’s account is no longer active', 410);
+    const metadata = { from_id: user.sub, from_name: user.name || null, reply_to: String(orig.id) };
+    const title = `Reply from ${user.name || 'an employee'}`;
+    const [row] = await queryRows(
+      `INSERT INTO alerts (employee_id, alert_type, title, description, severity, status, metadata)
+       VALUES ($1, 'message_reply', $2, $3, 'low', 'open', $4) RETURNING id, created_at`,
+      [to, title, text, metadata],
+    );
+    await queryRows(`UPDATE alerts SET is_read = true WHERE id = $1`, [orig.id]).catch(() => {});
+    try {
+      await emitSocketEvent('new-alert', {
+        id: row.id, employee_id: to, alert_type: 'message_reply', title, description: text, severity: 'low', status: 'open', metadata, is_read: false, sent_at: row.created_at, created_at: row.created_at,
+      }, { toEmployeeId: to });
+    } catch { /* real-time delivery is best effort */ }
+    return ok({ ok: true, id: String(row.id) }, 201);
+  } catch (e: any) {
+    console.error('POST /api/me/messages error:', e?.message || e);
+    return err('Couldn’t send the reply', 500);
+  }
+});
+
+export const PATCH = tenantRoute(async function PATCH(req: NextRequest) {
+  const user = await requireAuth(req);
+  if ('status' in user) return user;
+  const body = await req.json().catch(() => ({}));
+  try {
+    if (body?.all) await queryRows(`UPDATE alerts SET is_read = true WHERE employee_id = $1 AND NOT COALESCE(is_read, false)`, [user.sub]);
+    else await queryRows(`UPDATE alerts SET is_read = true WHERE id::text = $1 AND employee_id = $2`, [String(body?.id ?? ''), user.sub]);
+    return ok({ ok: true });
+  } catch (e: any) {
+    return err('Couldn’t update', 500);
+  }
+});

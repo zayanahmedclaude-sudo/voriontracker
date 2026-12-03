@@ -47,8 +47,8 @@ test('invalid and implausibly old timestamps are rejected', () => {
   assert.equal(resolveIngestTime('2026-01-01T00:00:00Z', received), null);
 });
 
-test('screenshots page derives filter dates in the explicit business timezone', () => {
-  const page = fs.readFileSync(path.join(__dirname, '../app/(dashboard)/screenshots/page.tsx'), 'utf8');
-  assert.match(page, /function getDateInputValue\(date = new Date\(\), timeZone = BUSINESS_TIME_ZONE\)/);
-  assert.match(page, /new Intl\.DateTimeFormat\('en-CA', \{\s*timeZone,/);
+test('screenshots page derives filter dates in the workspace timezone', () => {
+  const page = fs.readFileSync(path.join(__dirname, '../app/(dashboard)/screenshots/screenshots-page.tsx'), 'utf8');
+  assert.match(page, /const dateIn = \(d = new Date\(\)\) =>/);
+  assert.match(page, /new Intl\.DateTimeFormat\('en-CA', \{ timeZone: workspaceTimeZone\(\),/);
 });

@@ -3,12 +3,13 @@ import { requireRole, err, ok } from '@/lib/api';
 import { sql } from '@/lib/db';
 import { isHrRestrictedRole, isInactiveAccountStatus, normalizeRole } from '@/lib/roles';
 import { invalidatesCache } from '@/lib/cache';
+import { tenantRoute } from '@/lib/tenant-context';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
 async function postHandler(req: NextRequest) {
-  const authUser = requireRole(req, 'superadmin', 'admin', 'hr');
+  const authUser = await requireRole(req, 'superadmin', 'admin', 'hr');
   if ('status' in authUser) return authUser;
 
   const { id, disable } = await req.json();
@@ -44,4 +45,4 @@ async function postHandler(req: NextRequest) {
 }
 
 // Users and departments feed the cached user lists; clear them after writes.
-export const POST = invalidatesCache(['users'], postHandler);
+export const POST = tenantRoute(invalidatesCache(['users'], postHandler));

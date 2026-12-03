@@ -2,9 +2,10 @@ import { NextRequest } from 'next/server';
 import { requireAuth, ok, err } from '@/lib/api';
 import { updatePolicySettings } from '@/lib/security';
 import { notifyPolicyChanged } from '@/lib/policy-notify';
+import { tenantRoute } from '@/lib/tenant-context';
 
-export async function PUT(req: NextRequest) {
-  const user = requireAuth(req);
+export const PUT = tenantRoute(async function PUT(req: NextRequest) {
+  const user = await requireAuth(req);
   if ('status' in user) return user;
   if (user.role !== 'superadmin') return err('Forbidden', 403);
 
@@ -22,4 +23,4 @@ export async function PUT(req: NextRequest) {
     console.error('PUT /api/policies error:', e?.message || e);
     return err(e?.message || 'Internal server error', 500);
   }
-}
+});

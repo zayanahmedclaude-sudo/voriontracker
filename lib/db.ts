@@ -1,6 +1,15 @@
 // lib/db.ts
 import { Pool, PoolClient } from 'pg';
 import type { Role, ShiftType } from './roles';
+import { currentWorkspaceId } from './tenant-context';
+
+/**
+ * Phase 7.1: the caller's workspace, for explicit tenant filters and inserts:
+ *   sql`SELECT … FROM profiles WHERE workspace_id = ${wsId()} AND id = ${id}`
+ * Bound by requireAuth / device auth (tenantRoute) or runWithWorkspace (jobs).
+ * tests/tenant-sql.test.js fails on tenant SQL that doesn't mention workspace_id.
+ */
+export const wsId = (): string => currentWorkspaceId();
 
 function stripQuotes(value: string): string {
   const trimmed = value.trim();
@@ -21,6 +30,10 @@ export function invalidateColumnCache(tableName: string) {
 if (connectionString) {
   try {
     pool = new Pool({ connectionString });
+    // An idle client closed by the server/PgBouncer emits 'error' on the pool;
+    // without a listener node-pg rethrows it and kills the process. The pool
+    // discards that client by itself, so logging is enough.
+    pool.on('error', (error) => console.error('Idle database client error:', error.message));
   } catch (error) {
     console.error('Failed to parse DATABASE_URL:', error);
     throw error;
@@ -37,7 +50,12 @@ export async function withTransaction<T>(callback: (client: PoolClient) => Promi
   if (!pool) throw new Error('DATABASE_URL environment variable is not set');
   const client = await pool.connect();
   try {
-    await client.query('BEGIN');
+    // READ WRITE explicitly: through PgBouncer (transaction pooling) a server
+    // connection can carry a session-level `SET default_transaction_read_only`
+    // left by another client, which made a plain BEGIN fail with "cannot execute
+    // UPDATE in a read-only transaction" (2026-12-02 screenshot clean-up).
+    // Session SETs must never be sent through :6432; use SET LOCAL / BEGIN READ ONLY.
+    await client.query('BEGIN READ WRITE');
     const result = await callback(client);
     await client.query('COMMIT');
     return result;

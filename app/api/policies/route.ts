@@ -3,9 +3,10 @@ import { requireAuth, ok, err } from '@/lib/api';
 import { deletePolicyScopeSettings, getPolicySettings, listDepartments, listPolicyEmployees, listPolicyScopeSettings, savePolicyScopeSettings, updatePolicySettings } from '@/lib/security';
 import { canManageSecurity, canViewSecurity, normalizeRole } from '@/lib/roles';
 import { notifyPolicyChanged } from '@/lib/policy-notify';
+import { tenantRoute } from '@/lib/tenant-context';
 
-export async function GET(req: NextRequest) {
-  const user = requireAuth(req);
+export const GET = tenantRoute(async function GET(req: NextRequest) {
+  const user = await requireAuth(req);
   if ('status' in user) return user;
   if (!canViewSecurity(normalizeRole(user.role))) return err('Forbidden', 403);
 
@@ -29,10 +30,10 @@ export async function GET(req: NextRequest) {
     console.error('GET /api/policies error:', e?.message || e);
     return err('Internal server error', 500);
   }
-}
+});
 
-export async function PUT(req: NextRequest) {
-  const user = requireAuth(req);
+export const PUT = tenantRoute(async function PUT(req: NextRequest) {
+  const user = await requireAuth(req);
   if ('status' in user) return user;
   if (!canManageSecurity(normalizeRole(user.role))) return err('Forbidden', 403);
 
@@ -50,10 +51,10 @@ export async function PUT(req: NextRequest) {
     console.error('PUT /api/policies error:', e?.message || e);
     return err(e?.message || 'Internal server error', 500);
   }
-}
+});
 
-export async function POST(req: NextRequest) {
-  const user = requireAuth(req);
+export const POST = tenantRoute(async function POST(req: NextRequest) {
+  const user = await requireAuth(req);
   if ('status' in user) return user;
   if (!canManageSecurity(normalizeRole(user.role))) return err('Forbidden', 403);
 
@@ -75,10 +76,10 @@ export async function POST(req: NextRequest) {
     console.error('POST /api/policies error:', e?.message || e);
     return err(e?.message || 'Internal server error', 500);
   }
-}
+});
 
-export async function DELETE(req: NextRequest) {
-  const user = requireAuth(req);
+export const DELETE = tenantRoute(async function DELETE(req: NextRequest) {
+  const user = await requireAuth(req);
   if ('status' in user) return user;
   if (!canManageSecurity(normalizeRole(user.role))) return err('Forbidden', 403);
 
@@ -94,4 +95,4 @@ export async function DELETE(req: NextRequest) {
     console.error('DELETE /api/policies error:', e?.message || e);
     return err(e?.message || 'Internal server error', 500);
   }
-}
+});

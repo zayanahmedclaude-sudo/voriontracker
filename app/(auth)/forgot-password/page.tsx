@@ -4,23 +4,22 @@ import { apiFetch } from '@/lib/api-client';
 import { FormEvent, Suspense, useMemo, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
-import Image from 'next/image';
-import logo from '@/public/vorion-logo-dark.png';
+import { AuthShell, AuthError } from '@/components/AuthShell';
+import { Icon } from '@/components/ui';
 
 function ForgotPasswordForm() {
   const searchParams = useSearchParams();
   const initialEmail = useMemo(() => searchParams.get('email') || '', [searchParams]);
   const [email, setEmail] = useState(initialEmail);
   const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
+  const [sent, setSent] = useState(false);
   const [loading, setLoading] = useState(false);
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
+    if (!/@/.test(email)) { setError('Enter the email you log in with.'); return; }
     setError('');
-    setSuccess('');
     setLoading(true);
-
     try {
       const response = await apiFetch<Response>('/api/auth/forgot-password', {
         method: 'POST',
@@ -28,13 +27,8 @@ function ForgotPasswordForm() {
         body: JSON.stringify({ email }),
       });
       const data = await response.json().catch(() => ({}));
-
-      if (!response.ok) {
-        setError(data?.error || 'Unable to send reset link.');
-        return;
-      }
-
-      setSuccess(data?.message || 'If an account exists for this email, a password reset link has been sent.');
+      if (!response.ok) { setError(data?.error || 'Unable to send a reset link.'); return; }
+      setSent(true);
     } catch {
       setError('Network error. Please try again.');
     } finally {
@@ -43,133 +37,30 @@ function ForgotPasswordForm() {
   }
 
   return (
-    <div
-      style={{
-        minHeight: '100vh',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: '32px 20px',
-        fontFamily: 'ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif',
-        background:
-          'radial-gradient(circle at top left, rgba(0,80,176,.14), transparent 32%), linear-gradient(180deg, #F4F7FB 0%, #EEF2F8 100%)',
-        color: '#0A0A0A',
-      }}
-    >
-      <style>{`
-        input:-webkit-autofill,
-        input:-webkit-autofill:hover,
-        input:-webkit-autofill:focus {
-          -webkit-text-fill-color: #0A0A0A !important;
-          -webkit-box-shadow: 0 0 0px 1000px #FFFFFF inset !important;
-          box-shadow: 0 0 0px 1000px #FFFFFF inset !important;
-          caret-color: #0A0A0A !important;
-        }
-      `}</style>
-
-      <div
-        style={{
-          width: '100%',
-          maxWidth: 520,
-          background: '#FFFFFF',
-          border: '1px solid rgba(10,10,10,.10)',
-          borderRadius: 24,
-          padding: 32,
-          boxShadow: '0 20px 48px rgba(10,10,10,.10)',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 14, marginBottom: 24 }}>
-          <Image src={logo} alt="Vorion" width={44} height={44} priority style={{ width: 44, height: 44, objectFit: 'contain' }} />
+    <AuthShell showLogin>
+      {sent ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'flex-start' }}>
+          <Icon name="send" size={24} color="#D4F65A" />
+          <h1 style={{ fontSize: 26, margin: 0 }}>Check your email</h1>
+          <p className="sub" style={{ margin: 0 }}>If an account exists for <b style={{ color: 'var(--ink)' }}>{email}</b>, a reset link is on its way.</p>
+          <Link className="btn gh sm" href="/login" style={{ color: 'var(--ink2)' }}>Back to log in</Link>
+        </div>
+      ) : (
+        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           <div>
-            <h1 style={{ margin: 0, fontSize: 24, fontWeight: 800 }}>Forgot password</h1>
-            <p style={{ margin: '6px 0 0', color: 'rgba(10,10,10,.58)', fontSize: 14 }}>
-              We&apos;ll email you a secure link to reset your password.
-            </p>
+            <h1 style={{ fontSize: 28, margin: 0 }}>Reset your password</h1>
+            <p className="sub" style={{ margin: '8px 0 0' }}>We’ll email you a link to choose a new one.</p>
           </div>
-        </div>
-
-        <form onSubmit={handleSubmit}>
-          <label style={{ fontSize: 14, fontWeight: 600, display: 'block', marginBottom: 8, color: '#111827' }}>Work email</label>
-          <input
-            type="email"
-            required
-            value={email}
-            onChange={(event) => setEmail(event.target.value)}
-            autoFocus
-            autoComplete="email"
-            placeholder="name@company.com"
-            style={{
-              width: '100%',
-              padding: '12px 14px',
-              borderRadius: 14,
-              border: '1px solid rgba(10,10,10,.12)',
-              background: '#FFFFFF',
-              color: '#0A0A0A',
-              fontSize: 14,
-              marginBottom: 16,
-              boxSizing: 'border-box',
-            }}
-          />
-
-          {error ? (
-            <div
-              style={{
-                fontSize: 13,
-                color: '#B42318',
-                background: 'rgba(180,35,24,.08)',
-                border: '1px solid rgba(180,35,24,.2)',
-                borderRadius: 12,
-                padding: '10px 12px',
-                marginBottom: 16,
-              }}
-            >
-              {error}
-            </div>
-          ) : null}
-
-          {success ? (
-            <div
-              style={{
-                fontSize: 13,
-                color: '#0F766E',
-                background: 'rgba(20,184,166,.10)',
-                border: '1px solid rgba(20,184,166,.18)',
-                borderRadius: 12,
-                padding: '10px 12px',
-                marginBottom: 16,
-              }}
-            >
-              {success}
-            </div>
-          ) : null}
-
-          <button
-            type="submit"
-            disabled={loading}
-            style={{
-              width: '100%',
-              padding: '12px 14px',
-              borderRadius: 14,
-              background: loading ? 'rgba(10,10,10,.08)' : '#0050B0',
-              border: '1px solid #0050B0',
-              color: '#FFFFFF',
-              fontWeight: 700,
-              fontSize: 14,
-              cursor: loading ? 'not-allowed' : 'pointer',
-              boxSizing: 'border-box',
-            }}
-          >
-            {loading ? 'Sending reset link...' : 'Email me a reset link'}
-          </button>
+          {error && <AuthError>{error}</AuthError>}
+          <div className="fld">
+            <label htmlFor="fg-e">Work email</label>
+            <input id="fg-e" className="in" style={{ height: 46, fontSize: 15 }} type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" autoFocus required />
+          </div>
+          <button type="submit" className="btn p" style={{ height: 46 }} disabled={loading}>{loading ? 'Sending…' : 'Send reset link'}</button>
+          <Link className="btn gh sm" href="/login" style={{ color: 'var(--ink2)', alignSelf: 'flex-start' }}>← Back to log in</Link>
         </form>
-
-        <div style={{ marginTop: 20, textAlign: 'center' }}>
-          <Link href="/login" style={{ color: '#0050B0', fontSize: 14, fontWeight: 600, textDecoration: 'none' }}>
-            Back to sign in
-          </Link>
-        </div>
-      </div>
-    </div>
+      )}
+    </AuthShell>
   );
 }
 

@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server';
 import { corsHeaders, err, getErrorMessage, ok, options } from '@/lib/api';
 import { requestPasswordReset, UserServiceError } from '@/lib/user';
+import { tenantRoute } from '@/lib/tenant-context';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -34,11 +35,11 @@ function recordAttempt(key: string, now: number) {
   attempts.set(key, { count: current.count + 1, resetAt: current.resetAt });
 }
 
-export function OPTIONS(req: NextRequest) {
+export const OPTIONS = tenantRoute(function OPTIONS(req: NextRequest) {
   return options(req);
-}
+});
 
-export async function POST(req: NextRequest) {
+export const POST = tenantRoute(async function POST(req: NextRequest) {
   let body;
   try {
     body = await req.json();
@@ -74,4 +75,4 @@ export async function POST(req: NextRequest) {
     }
     return err(getErrorMessage(error, 'Failed to send reset email'), 500, corsHeaders(req));
   }
-}
+});

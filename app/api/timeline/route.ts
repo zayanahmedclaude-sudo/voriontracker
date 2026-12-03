@@ -6,9 +6,10 @@ import { validatePreferences, validateSchedule, nextExportAt } from '@/lib/timel
 import { hasSmtpConfig } from '@/lib/mailer';
 import { canManageUsers, normalizeRole } from '@/lib/roles';
 import { collectTimelineNotifications } from '@/lib/timeline-worker';
+import { tenantRoute } from '@/lib/tenant-context';
 
-export async function GET(req: NextRequest) {
-  const user = requireAuth(req); if ('status' in user) return user;
+export const GET = tenantRoute(async function GET(req: NextRequest) {
+  const user = await requireAuth(req); if ('status' in user) return user;
   try {
     const preferences = await preferencesFor(user.sub);
     await collectTimelineNotifications(user);
@@ -20,9 +21,9 @@ export async function GET(req: NextRequest) {
     ]);
     return ok({ preferences, ...details, notifications, exports, smtpConfigured: hasSmtpConfig(), canEditSchedule: canManageUsers(normalizeRole(user.role)) });
   } catch (e: any) { console.error('Timeline configuration failed', e.message); return err('Unable to load timeline settings', 500); }
-}
-export async function POST(req: NextRequest) {
-  const user = requireAuth(req); if ('status' in user) return user;
+});
+export const POST = tenantRoute(async function POST(req: NextRequest) {
+  const user = await requireAuth(req); if ('status' in user) return user;
   try {
     const body = await req.json(); await preferencesFor(user.sub);
     if (body.action === 'preferences') {
@@ -57,4 +58,4 @@ export async function POST(req: NextRequest) {
     }
     return err('Unknown action');
   } catch (e: any) { return err(e.message === 'Forbidden' ? 'Forbidden' : e.message, e.message === 'Forbidden' ? 403 : 400); }
-}
+});

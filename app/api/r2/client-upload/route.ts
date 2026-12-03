@@ -2,14 +2,15 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/api';
 import { canAccessLiveMonitor, normalizeRole } from '@/lib/roles';
 import { createR2Upload } from '@/lib/r2';
+import { tenantRoute } from '@/lib/tenant-context';
 
 const ALLOWED_VIDEO_TYPES = new Set([
   'video/webm', 'video/webm;codecs=vp9', 'video/webm;codecs=vp9,opus',
   'video/webm;codecs=vp8', 'video/webm;codecs=vp8,opus',
 ]);
 
-export async function POST(request: NextRequest) {
-  const user = requireAuth(request);
+export const POST = tenantRoute(async function POST(request: NextRequest) {
+  const user = await requireAuth(request);
   if ('status' in user) return user;
   const body = await request.json().catch(() => null);
   const key = String(body?.key || body?.pathname || '');
@@ -39,4 +40,4 @@ export async function POST(request: NextRequest) {
     console.error('[r2-upload] failed to issue upload URL', error?.message || error);
     return NextResponse.json({ error: 'Failed to issue upload URL' }, { status: 500 });
   }
-}
+});

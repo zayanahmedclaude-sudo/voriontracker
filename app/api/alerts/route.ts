@@ -5,6 +5,7 @@ import { requireAuth, ok, err, getErrorMessage } from '@/lib/api';
 import { canSendAlerts } from '@/lib/auth';
 import { emitSocketEvent } from '@/lib/socket';
 import { AGENT_TRACKED_ROLES } from '@/lib/roles';
+import { tenantRoute } from '@/lib/tenant-context';
 
 export const dynamic = 'force-dynamic';
 
@@ -110,8 +111,8 @@ function normalizeAlertRow(row: any, columns: Set<string>) {
   };
 }
 
-export async function POST(req: NextRequest) {
-  const user = requireAuth(req);
+export const POST = tenantRoute(async function POST(req: NextRequest) {
+  const user = await requireAuth(req);
   if ('status' in user) return user;
   if (!canSendAlerts(user.role)) return NextResponse.json({ error: 'No permission to send alerts' }, { status: 403 });
 
@@ -123,8 +124,14 @@ export async function POST(req: NextRequest) {
     title,
     description,
     severity = 'medium',
-    metadata = {},
+    metadata: requestedMetadata = {},
   } = body;
+  // The sender is recorded so the employee can reply from the portal or the desktop app.
+  const metadata = {
+    ...(requestedMetadata && typeof requestedMetadata === 'object' && !Array.isArray(requestedMetadata) ? requestedMetadata : {}),
+    from_id: user.sub,
+    from_name: user.name || null,
+  };
 
   // Alerts are always one-to-one. Normalize the requested recipient once and
   // use that value for both persistence and real-time delivery so an empty or
@@ -223,10 +230,10 @@ export async function POST(req: NextRequest) {
   await emitSocketEvent('new-alert', alertPayload, { toEmployeeId: employee_id });
 
   return ok({ success: true, id: inserted.id, alert: alertPayload }, 201);
-}
+});
 
-export async function GET(req: NextRequest) {
-  const user = requireAuth(req);
+export const GET = tenantRoute(async function GET(req: NextRequest) {
+  const user = await requireAuth(req);
   if ('status' in user) return user;
 
   try {
@@ -267,4 +274,4 @@ export async function GET(req: NextRequest) {
     console.error('GET /api/alerts error:', error);
     return err(getErrorMessage(error, 'Failed to load alerts'), 500);
   }
-}
+});

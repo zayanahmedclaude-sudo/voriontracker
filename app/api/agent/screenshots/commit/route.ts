@@ -9,10 +9,11 @@ import { getR2KeyFromUrl, isR2Url } from '@/lib/r2';
 import { getCaptureDateFromKey, parseCanonicalScreenshotKey } from '@/lib/screenshot-keys';
 import { SCREENSHOT_MAX_BATCH_SIZE, requireAgentProtocol } from '@/lib/screenshot-protocol';
 import { agentOk } from '@/lib/agent-version';
-import { BUSINESS_TIME_ZONE, getAutoCheckoutCutoffForTimestamp } from '@/lib/shifts';
+import { workspaceTimeZone, getAutoCheckoutCutoffForTimestamp } from '@/lib/shifts';
 import { ensureTimelineSchema } from '@/lib/timeline-schema';
 import { MAX_INGEST_AGE_MS, resolveIngestTime } from '@/lib/ingest-time';
 import { CLOCK_TAMPER_THRESHOLD_SECONDS, raiseCaptureHealthAlert } from '@/lib/capture-health';
+import { tenantRoute } from '@/lib/tenant-context';
 
 // The agent reports how long ago each capture happened using a monotonic
 // clock, which changing the Windows clock cannot affect. When present it
@@ -27,7 +28,7 @@ function resolveCaptureTime(item: any, receivedAt: Date) {
   return { timing: { ...timing, effectiveAt: tampered ? trueAt.toISOString() : timing.effectiveAt, clockSkewSeconds }, tampered };
 }
 
-export async function POST(req: NextRequest) {
+export const POST = tenantRoute(async function POST(req: NextRequest) {
   const protocolError = requireAgentProtocol(req); if (protocolError) return protocolError;
   if (!process.env.DATABASE_URL) return err('Server misconfigured: DATABASE_URL not set', 500);
   try {
@@ -70,7 +71,7 @@ export async function POST(req: NextRequest) {
           const capturedAt = new Date(shot.capturedAt).getTime();
           const startsAt = new Date(attendance.check_in).getTime();
           const checkoutAt = attendance.check_out ? new Date(attendance.check_out).getTime() : Number.POSITIVE_INFINITY;
-          const automaticCutoff = getAutoCheckoutCutoffForTimestamp(attendance.check_in, BUSINESS_TIME_ZONE).getTime();
+          const automaticCutoff = getAutoCheckoutCutoffForTimestamp(attendance.check_in, workspaceTimeZone()).getTime();
           // A wrong device clock must not silently discard the employee's own
           // screenshot; keep it, unlinked from the session it cannot fall inside.
           if (capturedAt < startsAt || capturedAt > Math.min(checkoutAt, automaticCutoff)) shot.sessionId = null;
@@ -113,4 +114,4 @@ export async function POST(req: NextRequest) {
     }
     return agentOk(req,user,{screenshots:saved.map(s=>({id:s.id,path:s.path})),authContext:user?'employee_session':'device_background'},201);
   } catch(error:any){if(error?.message==='INVALID_SESSION')return err('Screenshot session is invalid or belongs to another employee',403);if(error?.message==='INVALID_IDEMPOTENCY')return err('Screenshot idempotency key conflicts with an existing capture',409);console.error('POST /api/agent/screenshots/commit error:',error?.message||error);return err('Failed to save screenshots',500);}
-}
+});

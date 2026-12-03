@@ -9,8 +9,9 @@ import {
 import { agentOk } from '@/lib/agent-version';
 import { getDevicePrincipal, hasDeviceCredential } from '@/lib/device-auth';
 import { getTokenFromRequest } from '@/lib/auth';
+import { tenantRoute } from '@/lib/tenant-context';
 
-export async function POST(request: NextRequest) {
+export const POST = tenantRoute(async function POST(request: NextRequest) {
   const protocolError = requireAgentProtocol(request);
   if (protocolError) return protocolError;
   const user = getTokenFromRequest(request);
@@ -49,4 +50,4 @@ export async function POST(request: NextRequest) {
     console.error('[r2-upload] failed to issue screenshot URLs', error?.message || error);
     return NextResponse.json({ error: 'Failed to issue screenshot upload URLs' }, { status: 500 });
   }
-}
+});

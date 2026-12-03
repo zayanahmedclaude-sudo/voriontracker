@@ -3,7 +3,9 @@ const test=require('node:test');
 const fs=require('node:fs');
 const path=require('node:path');
 const ts=require('typescript');
-function load(file){const module={exports:{}};const source=fs.readFileSync(path.join(__dirname,'../lib',file+'.ts'),'utf8');const code=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText;new Function('require','module','exports',code)(name=>name.startsWith('./')?load(name.slice(2)):require(name),module,module.exports);return module.exports;}
+const { createLoader, KARACHI_OVERNIGHT } = require('./_load-ts');
+const load=createLoader();
+load('shifts').setWorkspaceShift(KARACHI_OVERNIGHT);
 const {validatePreferences,defaultPreferences,validateSchedule,earlyAttempt,scheduledWindow,geofenceDistance,nextExportAt}=load('timeline-policy');
 const schedule=Array.from({length:7},(_,day)=>({day,start:'16:00',end:'07:00',off:day===0}));
 test('assigned overnight shift blocks until exact end, including last fifteen minutes',()=>{

@@ -3,6 +3,7 @@ import { sql } from '@/lib/db';
 import { requireAuth, ok, err } from '@/lib/api';
 import { AGENT_TRACKED_ROLES, canAccessLiveMonitor, normalizeRole } from '@/lib/roles';
 import { isR2Url } from '@/lib/r2';
+import { tenantRoute } from '@/lib/tenant-context';
 
 async function canManageLiveRecording(user: any, employeeId: string) {
   if (!canAccessLiveMonitor(normalizeRole(user.role))) return false;
@@ -16,8 +17,8 @@ async function canManageLiveRecording(user: any, employeeId: string) {
   return rows.length > 0;
 }
 
-export async function POST(request: NextRequest) {
-  const user = requireAuth(request);
+export const POST = tenantRoute(async function POST(request: NextRequest) {
+  const user = await requireAuth(request);
   if ('status' in user) return user;
 
   try {
@@ -46,4 +47,4 @@ export async function POST(request: NextRequest) {
     console.error('[live-recordings] failed', error?.stack || error);
     return err(error?.message || 'Recording upload failed', 500);
   }
-}
+});

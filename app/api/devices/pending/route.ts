@@ -4,23 +4,33 @@ import { err, ok, requireRole } from '@/lib/api';
 import { createDeviceToken, hashDeviceToken } from '@/lib/device-auth';
 import { ensureMonitoringSchema } from '@/lib/schema';
 import { sql, withTransaction } from '@/lib/db';
+import { tenantRoute } from '@/lib/tenant-context';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-export async function GET(req: NextRequest) {
-  const user = requireRole(req, 'superadmin', 'admin');
+export const GET = tenantRoute(async function GET(req: NextRequest) {
+  const user = await requireRole(req, 'superadmin', 'admin');
   if ('status' in user) return user;
   await ensureMonitoringSchema();
-  return ok(await sql`SELECT id, device_name, requested_employee_name, status, created_at, expires_at FROM pending_device_enrollments WHERE status='pending' AND expires_at>NOW() ORDER BY created_at DESC`);
-}
+  // workspace_id / enrollment_code_hint arrive with 20261214_agent_enrollment_codes.sql;
+  // read through to_jsonb so the list keeps working before that migration.
+  return ok(await sql`SELECT p.id, p.device_name, p.requested_employee_name, p.status, p.created_at, p.expires_at,
+      to_jsonb(p)->>'workspace_id' AS workspace_id, w.name AS workspace_name, to_jsonb(p)->>'enrollment_code_hint' AS code_hint
+    FROM pending_device_enrollments p
+    LEFT JOIN workspaces w ON w.id::text = to_jsonb(p)->>'workspace_id'
+    WHERE p.status='pending' AND p.expires_at>NOW() ORDER BY p.created_at DESC`);
+});
 
-export async function POST(req: NextRequest) {
-  const user = requireRole(req, 'superadmin', 'admin');
+export const POST = tenantRoute(async function POST(req: NextRequest) {
+  const user = await requireRole(req, 'superadmin', 'admin');
   if ('status' in user) return user;
   const body = await req.json().catch(() => null);
   const id = String(body?.id || '');
   const employee = String(body?.assignedEmployeeId || '') || null;
-  if (!UUID.test(id) || (employee && !UUID.test(employee))) return err('Invalid approval request', 400);
+  // Re-installs of the same computer: the admin may retire the old enrollment
+  // in the same step so the employee doesn't keep a stale duplicate.
+  const replaceIds: string[] = Array.isArray(body?.replaceDeviceIds) ? body.replaceDeviceIds.map((v: unknown) => String(v || '')) : [];
+  if (!UUID.test(id) || (employee && !UUID.test(employee)) || replaceIds.length > 20 || replaceIds.some(v => !UUID.test(v))) return err('Invalid approval request', 400);
   await ensureMonitoringSchema();
 
   try {
@@ -47,10 +57,16 @@ export async function POST(req: NextRequest) {
         `UPDATE pending_device_enrollments SET status='approved',assigned_employee_id=$2,approved_by=$3,device_id=$4,encrypted_token=$5,approved_at=NOW() WHERE id=$1`,
         [id, employee, user.sub, created.id, encrypted],
       );
+      if (replaceIds.length) {
+        await client.query(
+          `UPDATE devices SET status='revoked', revoked_at=NOW(), updated_at=NOW() WHERE id = ANY($1::uuid[]) AND id <> $2 AND status <> 'revoked'`,
+          [replaceIds, created.id],
+        );
+      }
       return created;
     });
     return ok({ device });
   } catch (error: any) {
     return err(error.message || 'Unable to approve device', 409);
   }
-}
+});

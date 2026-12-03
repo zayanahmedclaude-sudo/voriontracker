@@ -2,6 +2,7 @@ export const dynamic = 'force-dynamic';
 import { NextRequest } from 'next/server';
 import { queryRows, sql } from '@/lib/db';
 import { requireAuth, ok, err } from '@/lib/api';
+import { tenantRoute } from '@/lib/tenant-context';
 
 function hasModernAlertSchema(columns: Set<string>) {
   return columns.has('employee_id') && columns.has('alert_type') && columns.has('title') && columns.has('description');
@@ -34,10 +35,10 @@ function modernAlertSelect(columns: Set<string>, includeIsRead: boolean) {
   ].join(', ');
 }
 
-export async function PATCH(req: NextRequest, context: { params: Promise<{ id: string }> }) {
+export const PATCH = tenantRoute(async function PATCH(req: NextRequest, context: { params: Promise<{ id: string }> }) {
   const { params } = context;
   const resolvedParams = await params;
-  const user = requireAuth(req);
+  const user = await requireAuth(req);
   if ('status' in user) return user;
 
   try {
@@ -102,4 +103,4 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ id: s
     console.error('PATCH /api/alerts/[id] error:', error?.message || error);
     return err(error?.message || 'Failed to update alert', 500);
   }
-}
+});

@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import { PoolClient } from 'pg';
-import { sql, withTransaction } from '@/lib/db';
+import { sql, withTransaction, wsId } from '@/lib/db';
 import { hashPassword } from '@/lib/password';
 import { hasSmtpConfig, sendCredentialsEmail, sendInviteEmail, sendPasswordResetEmail, sendVerificationEmail } from '@/lib/mailer';
 import {
@@ -14,6 +14,7 @@ import {
   type ShiftType,
 } from '@/lib/roles';
 import { ensureRoleFeatureSchema } from '@/lib/schema';
+import { getClientShiftLabel } from '@/lib/shifts';
 
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
 const RESET_TOKEN_TTL_HOURS = 24;
@@ -79,8 +80,26 @@ export function deriveStatusFromAuthUser(profile: Pick<ProfileRecord, 'password_
   return getStatusFromProfile(profile);
 }
 
-export async function findProfileByEmail(email: string) {
+/**
+ * Find a person by email. Email is unique across all workspaces (decision D2),
+ * so the default lookup is global: sign-in, "does this email already exist" and
+ * the public forgot-password flow need that. Admin actions on a person
+ * (resend invite, reset password) pass { inWorkspace: true } so an admin can
+ * never reach a person in another company.
+ */
+export async function findProfileByEmail(email: string, opts: { inWorkspace?: boolean } = {}) {
   const normalized = normalizeEmail(email);
+  if (opts.inWorkspace) {
+    const [own] = await sql`
+      SELECT id, full_name, email, role, department_id, employee_code, shift_type, employment_type,
+             account_status, password_hash, reset_token, reset_token_expires_at
+      FROM public.profiles
+      WHERE lower(email) = ${normalized} AND workspace_id = ${wsId()}
+      LIMIT 1
+    `;
+    return (own as ProfileRecord | undefined) || null;
+  }
+  // tenant-sql: global (email is unique across workspaces, D2)
   const [profile] = await sql`
     SELECT
       id,
@@ -122,10 +141,10 @@ async function insertProfile(
 ) {
   const profileId = crypto.randomUUID();
   const result = await client.query(
-    `INSERT INTO public.profiles (id, full_name, email, role, department_id, password_hash, shift_type, employment_type, account_status)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+    `INSERT INTO public.profiles (id, full_name, email, role, department_id, password_hash, shift_type, employment_type, account_status, workspace_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
      RETURNING id, full_name, full_name AS name, email, role, department_id, employee_code, shift_type, employment_type, account_status`,
-    [profileId, name, email, role, departmentId, passwordHash, shiftType, employmentType, accountStatus]
+    [profileId, name, email, role, departmentId, passwordHash, shiftType, employmentType, accountStatus, wsId()]
   );
   return result.rows[0];
 }
@@ -135,10 +154,9 @@ function shiftsConflict(existingShift: ShiftType, nextShift: ShiftType) {
   return existingShift === nextShift;
 }
 
+// "the full shift", "the first half of the shift"… (times depend on each person's shift and zone).
 function getShiftLabel(shiftType: ShiftType) {
-  if (shiftType === 'first_half') return 'First Half (20:00-00:00 PKT)';
-  if (shiftType === 'second_half') return 'Second Half (01:00-05:00 PKT)';
-  return 'Full Time (20:00-00:00 & 01:00-05:00 PKT)';
+  return `the ${getClientShiftLabel(shiftType).toLowerCase()}`;
 }
 
 async function syncClientAssignment(
@@ -147,16 +165,16 @@ async function syncClientAssignment(
   employeeId: string | null,
   shiftType: ShiftType = 'full_time',
 ) {
-  await client.query('DELETE FROM client_assignments WHERE client_id = $1', [clientId]);
+  await client.query('DELETE FROM client_assignments WHERE client_id = $1 AND workspace_id = $2', [clientId, wsId()]);
   if (!employeeId) return;
 
   const normalizedShiftType = normalizeShiftType(shiftType);
   const employeeResult = await client.query(
     `SELECT id, full_name, role
      FROM public.profiles
-     WHERE id = $1
+     WHERE id = $1 AND workspace_id = $2
      LIMIT 1`,
-    [employeeId]
+    [employeeId, wsId()]
   );
   const employee = employeeResult.rows[0];
   if (!employee || normalizeRole(employee.role) !== 'employee') {
@@ -169,8 +187,9 @@ async function syncClientAssignment(
      JOIN public.profiles p ON p.id = ca.client_id
      WHERE ca.employee_id = $1
        AND ca.client_id <> $2
+       AND ca.workspace_id = $3
      FOR UPDATE`,
-    [employeeId, clientId]
+    [employeeId, clientId, wsId()]
   );
 
   const conflictingAssignment = conflictResult.rows.find((row) =>
@@ -185,11 +204,11 @@ async function syncClientAssignment(
   }
 
   await client.query(
-    `INSERT INTO client_assignments (client_id, employee_id, shift_type)
-     VALUES ($1, $2, $3)
+    `INSERT INTO client_assignments (client_id, employee_id, shift_type, workspace_id)
+     VALUES ($1, $2, $3, $4)
      ON CONFLICT (client_id, employee_id)
      DO UPDATE SET shift_type = EXCLUDED.shift_type, created_at = NOW()`,
-    [clientId, employeeId, normalizedShiftType]
+    [clientId, employeeId, normalizedShiftType, wsId()]
   );
 }
 
@@ -198,7 +217,7 @@ export async function getAssignedClientId(employeeId: string) {
   const [row] = await sql`
     SELECT client_id
     FROM client_assignments
-    WHERE employee_id = ${employeeId}
+    WHERE employee_id = ${employeeId} AND workspace_id = ${wsId()}
     LIMIT 1
   `;
   return row?.client_id || null;
@@ -210,7 +229,7 @@ export async function listAssignedEmployeesForClient(clientId: string) {
     SELECT p.id, p.full_name AS name, p.email, p.role, p.department_id, p.employee_code, ca.shift_type AS assignment_shift_type
     FROM client_assignments ca
     JOIN public.profiles p ON p.id = ca.employee_id
-    WHERE ca.client_id = ${clientId}
+    WHERE ca.client_id = ${clientId} AND ca.workspace_id = ${wsId()}
     ORDER BY p.full_name
   `;
 }
@@ -309,6 +328,7 @@ export async function createEmployeeAccount(payload: {
 async function setResetTokenForEmail(email: string) {
   const normalized = normalizeEmail(email);
   const token = createResetToken();
+  // tenant-sql: global (email is unique across workspaces, D2; admin callers check the workspace first)
   const [profile] = await sql`
     UPDATE public.profiles
     SET
@@ -360,7 +380,7 @@ export async function inviteUserAccount(payload: { name: string; email: string; 
 
 export async function resendInvite(email: string) {
   const normalized = normalizeEmail(email);
-  const existing = await findProfileByEmail(normalized);
+  const existing = await findProfileByEmail(normalized, { inWorkspace: true });
   if (!existing) {
     throw new UserServiceError(404, 'User not found');
   }
@@ -385,7 +405,7 @@ export async function resendInvite(email: string) {
 
 export async function resendVerification(email: string) {
   const normalized = normalizeEmail(email);
-  const existing = await findProfileByEmail(normalized);
+  const existing = await findProfileByEmail(normalized, { inWorkspace: true });
   if (!existing) {
     throw new UserServiceError(404, 'User not found');
   }
@@ -405,7 +425,7 @@ export async function resendVerification(email: string) {
 
 export async function sendPasswordReset(email: string) {
   const normalized = normalizeEmail(email);
-  const existing = await findProfileByEmail(normalized);
+  const existing = await findProfileByEmail(normalized, { inWorkspace: true });
   if (!existing) {
     throw new UserServiceError(404, 'User not found');
   }
@@ -455,6 +475,7 @@ export async function resetPasswordWithToken(token: string, password: string) {
     throw new UserServiceError(400, 'Reset token is required');
   }
 
+  // tenant-sql: global (the unguessable reset token identifies the person in any workspace)
   const [profile] = await sql`
     SELECT id, email
     FROM public.profiles
@@ -469,6 +490,7 @@ export async function resetPasswordWithToken(token: string, password: string) {
   }
 
   const passwordHash = await hashPassword(password);
+  // tenant-sql: global (id comes from the reset-token lookup just above)
   await sql`
     UPDATE public.profiles
     SET
@@ -483,21 +505,28 @@ export async function resetPasswordWithToken(token: string, password: string) {
 }
 
 export async function deleteUserAndProfile(id: string) {
+  const ws = wsId();
   await withTransaction(async (client) => {
-    await client.query('DELETE FROM app_activity WHERE employee_id = $1', [id]);
-    await client.query('DELETE FROM website_activity WHERE employee_id = $1', [id]);
+    // Phase 7.1: the person must belong to the caller's workspace; lock the row
+    // so nothing re-parents it mid-delete. Everything below is keyed by that person.
+    const own = await client.query('SELECT id FROM public.profiles WHERE id = $1 AND workspace_id = $2 FOR UPDATE', [id, ws]);
+    if (!own.rowCount) throw new UserServiceError(404, 'User not found');
+    await client.query('DELETE FROM app_activity WHERE employee_id = $1 AND workspace_id = $2', [id, ws]);
+    await client.query('DELETE FROM website_activity WHERE employee_id = $1 AND workspace_id = $2', [id, ws]);
+    // tenant-sql: scoped (person verified in this workspace above; screenshots gains workspace_id in 20261219)
     await client.query('DELETE FROM screenshots WHERE employee_id = $1', [id]);
+    // tenant-sql: scoped (person verified in this workspace above; screenshot_flags gains workspace_id in 20261219)
     await client.query('DELETE FROM screenshot_flags WHERE employee_id = $1 OR flagged_by = $1', [id]);
-    await client.query('DELETE FROM recordings WHERE employee_id = $1', [id]);
-    await client.query('DELETE FROM employee_status WHERE employee_id = $1', [id]);
-    await client.query('DELETE FROM client_assignments WHERE employee_id = $1 OR client_id = $1', [id]);
+    await client.query('DELETE FROM recordings WHERE employee_id = $1 AND workspace_id = $2', [id, ws]);
+    await client.query('DELETE FROM employee_status WHERE employee_id = $1 AND workspace_id = $2', [id, ws]);
+    await client.query('DELETE FROM client_assignments WHERE (employee_id = $1 OR client_id = $1) AND workspace_id = $2', [id, ws]);
     await client.query(
-      `DELETE FROM breaks WHERE attendance_id IN (
-         SELECT id FROM attendance WHERE employee_id = $1
+      `DELETE FROM breaks WHERE workspace_id = $2 AND attendance_id IN (
+         SELECT id FROM attendance WHERE employee_id = $1 AND workspace_id = $2
        )`,
-      [id]
+      [id, ws]
     );
-    await client.query('DELETE FROM attendance WHERE employee_id = $1', [id]);
-    await client.query('DELETE FROM public.profiles WHERE id = $1', [id]);
+    await client.query('DELETE FROM attendance WHERE employee_id = $1 AND workspace_id = $2', [id, ws]);
+    await client.query('DELETE FROM public.profiles WHERE id = $1 AND workspace_id = $2', [id, ws]);
   });
 }

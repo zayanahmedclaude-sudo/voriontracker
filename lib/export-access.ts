@@ -1,4 +1,5 @@
 import { sql } from '@/lib/db';
+import { checkRuntimeSchema } from '@/lib/schema';
 
 export type ExportAccessLogRecord = {
   id: string;
@@ -13,35 +14,13 @@ export type ExportAccessLogRecord = {
   createdAt: string;
 };
 
-let exportAccessSchemaReady: Promise<void> | null = null;
-
-export function ensureExportAccessSchema() {
-  if (!exportAccessSchemaReady) {
-    exportAccessSchemaReady = (async () => {
-      await sql`
-        CREATE TABLE IF NOT EXISTS export_access_logs (
-          id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-          actor_user_id UUID NULL REFERENCES public.profiles(id) ON DELETE SET NULL,
-          actor_name TEXT NULL,
-          actor_email TEXT NULL,
-          export_type TEXT NOT NULL,
-          target TEXT NULL,
-          start_date DATE NULL,
-          end_date DATE NULL,
-          details JSONB NULL,
-          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        )
-      `;
-      await sql`
-        CREATE INDEX IF NOT EXISTS export_access_logs_created_at_idx
-        ON export_access_logs (created_at DESC)
-      `;
-    })().catch((error) => {
-      exportAccessSchemaReady = null;
-      throw error;
-    });
-  }
-  return exportAccessSchemaReady;
+/**
+ * Formerly created export_access_logs at request time. Phase 7.0 M1: the table
+ * comes from migrations/20261213_runtime_schema.sql. Now a read-only, cached
+ * check (no DDL).
+ */
+export function ensureExportAccessSchema(): Promise<void> {
+  return checkRuntimeSchema();
 }
 
 function mapRow(row: any): ExportAccessLogRecord {

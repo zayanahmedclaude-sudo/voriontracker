@@ -3,12 +3,13 @@ import { requireRole, ok, err } from '@/lib/api';
 import { resendInvite, resendVerification, UserServiceError } from '@/lib/user';
 import { sql } from '@/lib/db';
 import { isHrRestrictedRole, normalizeRole } from '@/lib/roles';
+import { tenantRoute } from '@/lib/tenant-context';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
-export async function POST(req: NextRequest) {
-  const auth = requireRole(req, 'superadmin', 'admin', 'hr');
+export const POST = tenantRoute(async function POST(req: NextRequest) {
+  const auth = await requireRole(req, 'superadmin', 'admin', 'hr');
   if ('status' in auth) return auth;
 
   const body = await req.json();
@@ -32,4 +33,4 @@ export async function POST(req: NextRequest) {
     if (e instanceof UserServiceError) return err(e.message, e.status);
     return err(e?.message || 'Failed to resend invite/verification', 500);
   }
-}
+});

@@ -181,6 +181,13 @@ export function canViewFlags(role: Role) {
   return role !== 'client' && role !== 'employee' && role !== 'hr';
 }
 
-export function canAccessWebApp(role: Role) {
-  return role !== 'employee';
+// Every role can use the web app. Employees only get the employee portal
+// (My day, Timesheet, My screenshots, …); the dashboard layout keeps them there
+// and the API keeps refusing admin routes for them.
+export function canAccessWebApp(_role: Role) {
+  return true;
+}
+
+export function isPortalOnlyRole(role: Role) {
+  return role === 'employee';
 }

@@ -5,8 +5,11 @@ import { apiFetch } from '@/lib/api-client';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { LogLevel, Room, RoomEvent, Track, setLogLevel } from 'livekit-client';
 import { useAuthStore, canSendAlerts } from '@/store/auth';
-import { LiveWatchModal } from './components/LiveWatchModal';
-import { isLiveMonitoredRole, normalizeRole } from '@/lib/roles';
+import { Icon, Chips, Pill, hm, useUI } from '@/components/ui';
+import { useTeam, sendMessage } from '@/lib/useTeam';
+import { useTeamDialogs } from '@/components/team';
+import { useTimeDisplay } from '@/lib/useTimeDisplay';
+import { localDate } from '@/lib/format';
 
 const LIVEKIT_RETRY_COOLDOWN_MS = 10000;
 const LIVEKIT_RETRY_COOLDOWN_STORAGE_KEY = 'vorion-livekit-viewer-retry-after';
@@ -14,22 +17,6 @@ const LIVE_VIEW_AGENT_WAIT_MS = 70000;
 const LIVE_VIEW_AGENT_POLL_MS = 2500;
 const LIVE_AGENT_LIST_REFRESH_MS = 60_000;
 const LIVE_VIEWER_HEARTBEAT_MS = 60_000;
-const BRAND = {
-  ink: '#0A0A0A',
-  surface: '#FFFFFF',
-  canvas: '#F7F8FB',
-  blue: '#0050B0',
-  blueSoft: 'rgba(0,80,176,.08)',
-  border: 'rgba(10,10,10,.10)',
-  muted: 'rgba(10,10,10,.58)',
-  mutedFaint: 'rgba(10,10,10,.38)',
-  success: '#067647',
-  successSoft: 'rgba(6,118,71,.10)',
-  warning: '#B54708',
-  warningSoft: 'rgba(181,71,8,.10)',
-  shadow: '0 18px 48px rgba(15,23,42,.06)',
-};
-
 interface Employee {
   id: string;
   name: string;
@@ -57,92 +44,6 @@ interface AgentCard {
 
 type ActivityTone = 'working' | 'idle' | 'offline';
 
-const styles: Record<string, React.CSSProperties> = {
-  page: {
-    color: BRAND.ink,
-    fontFamily: 'ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif',
-  },
-  topRow: {
-    display: 'flex',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    flexWrap: 'wrap',
-    gap: 12,
-    marginBottom: 24,
-  },
-  heading: {
-    fontSize: 34,
-    fontWeight: 800,
-    margin: 0,
-    color: BRAND.ink,
-  },
-  subtext: {
-    fontSize: 14,
-    color: BRAND.muted,
-    marginTop: 6,
-  },
-  livePill: {
-    fontSize: 12,
-    color: BRAND.blue,
-    display: 'flex',
-    alignItems: 'center',
-    gap: 6,
-    background: BRAND.blueSoft,
-    border: `1px solid ${BRAND.border}`,
-    borderRadius: 999,
-    padding: '6px 12px',
-  },
-  onlinePill: {
-    fontSize: 13,
-    color: BRAND.muted,
-    display: 'flex',
-    alignItems: 'center',
-    gap: 8,
-    background: BRAND.surface,
-    border: `1px solid ${BRAND.border}`,
-    borderRadius: 999,
-    padding: '7px 14px',
-  },
-  statCard: {
-    border: `1px solid ${BRAND.border}`,
-    background: BRAND.surface,
-    borderRadius: 22,
-    boxShadow: BRAND.shadow,
-    padding: 18,
-  },
-  card: {
-    border: `1px solid ${BRAND.border}`,
-    background: BRAND.surface,
-    borderRadius: 22,
-    boxShadow: BRAND.shadow,
-  },
-  sectionLabel: {
-    fontSize: 11,
-    fontWeight: 700,
-    color: BRAND.mutedFaint,
-    textTransform: 'uppercase',
-    letterSpacing: '0.06em',
-  },
-  input: {
-    width: '100%',
-    padding: '12px 14px',
-    borderRadius: 14,
-    border: `1px solid ${BRAND.border}`,
-    background: BRAND.surface,
-    color: BRAND.ink,
-    fontSize: 13,
-    outline: 'none',
-    boxSizing: 'border-box',
-    colorScheme: 'light',
-  },
-  emptyState: {
-    padding: 32,
-    textAlign: 'center',
-    color: BRAND.muted,
-    fontSize: 13,
-  },
-};
-
 function getActivityTone(status: string, online: boolean): ActivityTone {
   if (!online) return 'offline';
   const normalized = String(status || '').toLowerCase();
@@ -161,55 +62,23 @@ function getActivityLabel(status: string, online: boolean, pendingScreenshots?: 
   return pending >= SYNCING_THRESHOLD ? `${label} · Syncing ${pending}` : label;
 }
 
-function getActivityColors(tone: ActivityTone) {
-  if (tone === 'working') {
-    return {
-      bg: BRAND.successSoft,
-      fg: BRAND.success,
-      border: 'rgba(6,118,71,.16)',
-      dot: BRAND.success,
-    };
-  }
-  if (tone === 'idle') {
-    return {
-      bg: BRAND.warningSoft,
-      fg: BRAND.warning,
-      border: 'rgba(181,71,8,.18)',
-      dot: BRAND.warning,
-    };
-  }
-  return {
-    bg: 'rgba(10,10,10,.04)',
-    fg: BRAND.muted,
-    border: BRAND.border,
-    dot: 'rgba(10,10,10,.36)',
-  };
-}
-
-function formatLastSeen(lastSeen?: string | null, online?: boolean) {
+function formatLastSeen(lastSeen: string | null | undefined, online: boolean | undefined, time: (at: string) => string) {
   if (online) return 'Active now';
   if (!lastSeen) return 'No recent heartbeat';
-  return `Last seen ${new Date(lastSeen).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
+  return `Last seen ${time(lastSeen)}`;
 }
 
 export default function LiveMonitorPage() {
+  const td = useTimeDisplay();
   const { token, user } = useAuthStore();
-  const [employees, setEmployees] = useState<Employee[]>([]);
   const [agents, setAgents] = useState<AgentCard[]>([]);
-  const [alertMsg, setAlertMsg] = useState('');
-  const [alertTo, setAlertTo] = useState('');
-  const [sending, setSending] = useState(false);
   const [selectedEmployee, setSelectedEmployee] = useState<Employee | null>(null);
   const [isConnectingStream, setIsConnectingStream] = useState(false);
   const [isStreaming, setIsStreaming] = useState(false);
   const [streamState, setStreamState] = useState('Idle');
   const [streamError, setStreamError] = useState<string | null>(null);
-  const [isEnlarged, setIsEnlarged] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [recordingError, setRecordingError] = useState<string | null>(null);
-  const [departmentFilter, setDepartmentFilter] = useState('');
-  const [employeeFilter, setEmployeeFilter] = useState('');
-  const [statusFilter, setStatusFilter] = useState('all');
   const [searchFilter, setSearchFilter] = useState('');
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const roomRef = useRef<Room | null>(null);
@@ -244,26 +113,6 @@ export default function LiveMonitorPage() {
   useEffect(() => {
     setLogLevel(LogLevel.error);
   }, []);
-
-  useEffect(() => {
-    if (!token) return;
-    void (async () => {
-      try {
-        const response = await apiFetch<Response>('/api/users', {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        if (!response.ok) return;
-        const users = await response.json();
-        setEmployees(
-          users
-            .filter((entry: any) => isLiveMonitoredRole(normalizeRole(entry.role)) && String(entry.account_status || 'active').toLowerCase() === 'active')
-            .map((entry: any) => ({ id: entry.id, name: entry.name, account_status: entry.account_status })),
-        );
-      } catch (error) {
-        console.error('Failed to load users', error);
-      }
-    })();
-  }, [token]);
 
   useEffect(() => {
     if (!token) return;
@@ -395,7 +244,6 @@ export default function LiveMonitorPage() {
     const cooldownRemainingMs = getLiveKitRetryAfter(employee.id) - Date.now();
     if (cooldownRemainingMs > 0) {
       setSelectedEmployee(employee);
-      setAlertTo(employee.id);
       setIsConnectingStream(false);
       setIsStreaming(false);
       setStreamState('Rate limited');
@@ -408,7 +256,6 @@ export default function LiveMonitorPage() {
     connectionAttemptRef.current = attemptId;
     disconnectRoom(false);
     setSelectedEmployee(employee);
-    setAlertTo(employee.id);
     setIsConnectingStream(true);
     setStreamState('Connecting');
     setStreamError(null);
@@ -623,485 +470,229 @@ export default function LiveMonitorPage() {
     setIsRecording(false);
   }
 
-  async function sendAlert() {
-    if (!alertTo || !alertMsg || !token) return;
-
-    setSending(true);
-    try {
-      const response = await apiFetch<Response>('/api/alerts', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          employee_id: alertTo,
-          alert_type: 'live_alert',
-          title: 'Live monitor alert',
-          description: alertMsg,
-          severity: 'medium',
-          metadata: {},
-        }),
-      });
-
-      if (!response.ok) {
-        const payload = await response.json().catch(() => ({}));
-        throw new Error(payload?.error || 'Failed to send alert');
-      }
-
-      setAlertMsg('');
-    } catch (error) {
-      console.error(error);
-    } finally {
-      setSending(false);
-    }
-  }
-
   const role = user?.role as any;
-  const onlineCount = agents.filter((agent) => agent.online).length;
-  const offlineCount = agents.length - onlineCount;
-  const activeDepartments = new Set(agents.map((agent) => agent.departmentId || '__unassigned__')).size;
-  const departments = useMemo(() => {
-    const byId = new Map<string, string>();
-    for (const agent of agents) {
-      const id = agent.departmentId || '__unassigned__';
-      const name = agent.departmentName || 'Unassigned';
-      byId.set(id, name);
-    }
-    return Array.from(byId, ([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
-  }, [agents]);
-  const filteredAgents = useMemo(() => {
-    const query = searchFilter.trim().toLowerCase();
-    return agents.filter((agent) => {
-      if (statusFilter === 'online' && !agent.online) return false;
-      if (statusFilter === 'offline' && agent.online) return false;
-      if (departmentFilter) {
-        const agentDepartmentId = agent.departmentId || '__unassigned__';
-        if (agentDepartmentId !== departmentFilter) return false;
-      }
-      if (employeeFilter && agent.employeeId !== employeeFilter) return false;
-      if (query) {
-        const haystack = [
-          agent.name,
-          agent.departmentName || 'Unassigned',
-          agent.activeApp || '',
-          agent.status || '',
-          agent.agentVersion || '',
-          agent.hostname || '',
-        ]
-          .join(' ')
-          .toLowerCase();
-        if (!haystack.includes(query)) return false;
-      }
-      return true;
+  const canAlert = canSendAlerts(role);
+  const { modal, toast } = useUI();
+  const { message } = useTeamDialogs();
+  const { rows } = useTeam();
+  const teamById = useMemo(() => new Map(rows.map((r) => [r.id, r])), [rows]);
+  const [chip, setChip] = useState<'All' | 'Working' | 'Idle' | 'Offline'>('All');
+
+  const toneOf = (a: AgentCard) => getActivityTone(a.status, a.online);
+  const counts = {
+    Working: agents.filter((a) => toneOf(a) === 'working').length,
+    Idle: agents.filter((a) => toneOf(a) === 'idle').length,
+    Offline: agents.filter((a) => toneOf(a) === 'offline').length,
+  };
+  const streaming = counts.Working + counts.Idle;
+
+  const list = useMemo(() => {
+    const q = searchFilter.trim().toLowerCase();
+    return agents.filter((a) => {
+      const t = getActivityTone(a.status, a.online);
+      if (chip === 'Working' && t !== 'working') return false;
+      if (chip === 'Idle' && t !== 'idle') return false;
+      if (chip === 'Offline' && t !== 'offline') return false;
+      if (!q) return true;
+      return [a.name, a.departmentName || 'Unassigned', a.activeApp || '', a.hostname || '', a.agentVersion || '']
+        .join(' ').toLowerCase().includes(q);
     });
-  }, [agents, departmentFilter, employeeFilter, searchFilter, statusFilter]);
-  const filteredOnlineCount = filteredAgents.filter((agent) => agent.online).length;
+  }, [agents, chip, searchFilter]);
 
-  return (
-    <div style={styles.page}>
-      <div style={styles.topRow}>
-        <div>
-          <h1 style={styles.heading}>Live Monitor</h1>
-          <p style={styles.subtext}>Monitor active workstations, review availability, and open live sessions when needed.</p>
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <span style={styles.onlinePill}>
-            <strong style={{ color: BRAND.success }}>{onlineCount}</strong> online
-          </span>
-          <span style={styles.onlinePill}>
-            <strong style={{ color: BRAND.warning }}>{offlineCount}</strong> offline
-          </span>
-          <span style={styles.livePill}>
-            <span style={{ width: 7, height: 7, borderRadius: '50%', background: BRAND.blue, display: 'inline-block' }} />
-            Real-time session access
-          </span>
-        </div>
-      </div>
+  const selAgent = selectedEmployee ? agents.find((a) => a.employeeId === selectedEmployee.id) : undefined;
+  const selTeam = selectedEmployee ? teamById.get(selectedEmployee.id) : undefined;
 
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-          gap: 14,
-          marginBottom: 20,
-        }}
-      >
-        <div style={styles.statCard}>
-          <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '.06em', textTransform: 'uppercase', color: BRAND.mutedFaint, marginBottom: 8 }}>
-            Workforce Online
-          </div>
-          <div style={{ fontSize: 30, fontWeight: 800, color: BRAND.ink }}>{onlineCount}</div>
-          <div style={{ fontSize: 13, color: BRAND.muted, marginTop: 6 }}>Employees ready for live monitoring</div>
-        </div>
-        <div style={styles.statCard}>
-          <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '.06em', textTransform: 'uppercase', color: BRAND.mutedFaint, marginBottom: 8 }}>
-            Offline
-          </div>
-          <div style={{ fontSize: 30, fontWeight: 800, color: BRAND.ink }}>{offlineCount}</div>
-          <div style={{ fontSize: 13, color: BRAND.muted, marginTop: 6 }}>Agents currently not reachable</div>
-        </div>
-        <div style={styles.statCard}>
-          <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '.06em', textTransform: 'uppercase', color: BRAND.mutedFaint, marginBottom: 8 }}>
-            Departments
-          </div>
-          <div style={{ fontSize: 30, fontWeight: 800, color: BRAND.ink }}>{activeDepartments}</div>
-          <div style={{ fontSize: 13, color: BRAND.muted, marginTop: 6 }}>Teams represented in the live grid</div>
-        </div>
-        <div style={styles.statCard}>
-          <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '.06em', textTransform: 'uppercase', color: BRAND.mutedFaint, marginBottom: 8 }}>
-            Filtered Results
-          </div>
-          <div style={{ fontSize: 30, fontWeight: 800, color: BRAND.ink }}>{filteredAgents.length}</div>
-          <div style={{ fontSize: 13, color: BRAND.muted, marginTop: 6 }}>{filteredOnlineCount} online in the current selection</div>
-        </div>
-      </div>
+  const closeTheater = () => {
+    void stopLiveViewRequest();
+    disconnectRoom();
+    stopRecording();
+    setSelectedEmployee(null);
+  };
 
-      <div
-        style={{
-          ...styles.card,
-          padding: 18,
-          marginBottom: 20,
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-          gap: 12,
-          alignItems: 'end',
-        }}
-      >
-        <div>
-          <label style={{ ...styles.sectionLabel, display: 'block', marginBottom: 6 }}>Search</label>
-          <input
-            value={searchFilter}
-            onChange={(event) => setSearchFilter(event.target.value)}
-            placeholder="Search employee, department, or app"
-            style={styles.input}
-          />
-        </div>
-        <div>
-          <label style={{ ...styles.sectionLabel, display: 'block', marginBottom: 6 }}>Availability</label>
-          <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} style={{ ...styles.input, cursor: 'pointer' }}>
-            <option value="all" style={{ background: BRAND.surface, color: BRAND.ink }}>All statuses</option>
-            <option value="online" style={{ background: BRAND.surface, color: BRAND.ink }}>Online only</option>
-            <option value="offline" style={{ background: BRAND.surface, color: BRAND.ink }}>Offline only</option>
-          </select>
-        </div>
-        <div>
-          <label style={{ ...styles.sectionLabel, display: 'block', marginBottom: 6 }}>Department</label>
-          <select
-            value={departmentFilter}
-            onChange={(event) => {
-              setDepartmentFilter(event.target.value);
-              setEmployeeFilter('');
-            }}
-            style={{ ...styles.input, cursor: 'pointer' }}
-          >
-            <option value="" style={{ background: BRAND.surface, color: BRAND.ink }}>All departments</option>
-            {departments.map((department) => (
-              <option key={department.id} value={department.id} style={{ background: BRAND.surface, color: BRAND.ink }}>
-                {department.name}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div>
-          <label style={{ ...styles.sectionLabel, display: 'block', marginBottom: 6 }}>Employee</label>
-          <select value={employeeFilter} onChange={(event) => setEmployeeFilter(event.target.value)} style={{ ...styles.input, cursor: 'pointer' }}>
-            <option value="" style={{ background: BRAND.surface, color: BRAND.ink }}>All employees</option>
-            {agents
-              .filter((agent) => !departmentFilter || (agent.departmentId || '__unassigned__') === departmentFilter)
-              .map((agent) => (
-                <option key={agent.employeeId} value={agent.employeeId} style={{ background: BRAND.surface, color: BRAND.ink }}>
-                  {agent.name}
-                </option>
-              ))}
-          </select>
-        </div>
-        {(departmentFilter || employeeFilter || statusFilter !== 'all' || searchFilter) && (
-          <button
-            onClick={() => {
-              setDepartmentFilter('');
-              setEmployeeFilter('');
-              setStatusFilter('all');
-              setSearchFilter('');
-            }}
-            style={{
-              padding: '12px 14px',
-              borderRadius: 14,
-              border: `1px solid ${BRAND.border}`,
-              background: BRAND.canvas,
-              color: BRAND.ink,
-              fontSize: 13,
-              fontWeight: 700,
-              cursor: 'pointer',
-            }}
-          >
-            Clear filters
-          </button>
-        )}
-      </div>
+  const fullscreen = () => {
+    const v = videoRef.current;
+    if (v && document.fullscreenEnabled) void v.requestFullscreen().catch(() => undefined);
+  };
 
-      {canSendAlerts(role) && (
-        <div
-          style={{
-            ...styles.card,
-            padding: '18px 20px',
-            marginBottom: 20,
-            display: 'flex',
-            gap: 10,
-            alignItems: 'flex-end',
-            flexWrap: 'wrap',
-          }}
-        >
-          <div style={{ flex: '1 1 180px' }}>
-            <label style={{ ...styles.sectionLabel, display: 'block', marginBottom: 6 }}>Send alert to</label>
-            <select value={alertTo} onChange={(event) => setAlertTo(event.target.value)} style={{ ...styles.input, cursor: 'pointer' }}>
-              <option value="" style={{ background: BRAND.surface, color: BRAND.ink }}>Select employee...</option>
-              {employees.map((employee) => (
-                <option key={employee.id} value={employee.id} style={{ background: BRAND.surface, color: BRAND.ink }}>
-                  {employee.name}
-                </option>
-              ))}
+  const broadcast = () => {
+    const depts = Array.from(new Set(agents.filter((a) => a.online).map((a) => a.departmentName || 'Unassigned'))).sort();
+    modal({
+      title: 'Broadcast message',
+      body: (
+        <>
+          <div className="fld">
+            <label htmlFor="bc-to">Send to</label>
+            <select id="bc-to" className="in" name="to" defaultValue="__all__">
+              <option value="__all__">Everyone online ({streaming})</option>
+              {depts.map((d) => <option key={d} value={d}>{d}</option>)}
             </select>
           </div>
-          <div style={{ flex: '2 1 240px' }}>
-            <label style={{ ...styles.sectionLabel, display: 'block', marginBottom: 6 }}>Message</label>
-            <input
-              value={alertMsg}
-              onChange={(event) => setAlertMsg(event.target.value)}
-              placeholder="e.g. Please focus on your current task"
-              style={styles.input}
-            />
+          <div className="fld">
+            <label htmlFor="bc-msg">Message</label>
+            <textarea id="bc-msg" className="in" name="msg" rows={3} placeholder="e.g. Team stand-up in 5 minutes" />
           </div>
-          <button
-            onClick={() => void sendAlert()}
-            disabled={sending || !alertTo || !alertMsg}
-            style={{
-              padding: '11px 18px',
-              borderRadius: 14,
-              background: BRAND.blue,
-              border: `1px solid ${BRAND.blue}`,
-              color: '#FFFFFF',
-              fontSize: 13,
-              fontWeight: 700,
-              cursor: 'pointer',
-              whiteSpace: 'nowrap',
-              opacity: sending || !alertTo || !alertMsg ? 0.5 : 1,
-            }}
-          >
-            {sending ? 'Sending...' : 'Send Alert'}
-          </button>
+        </>
+      ),
+      ok: 'Send broadcast',
+      onOk: async (v) => {
+        const msg = String(v.msg || '');
+        if (!msg) { toast('Write a message first', 'warn'); return false; }
+        if (!token) return false;
+        const to = String(v.to);
+        const targets = agents.filter((a) => a.online && (to === '__all__' || (a.departmentName || 'Unassigned') === to));
+        if (!targets.length) { toast('Nobody online in that group', 'warn'); return false; }
+        const results = await Promise.allSettled(targets.map((a) => sendMessage(token, a.employeeId, 'Broadcast', msg, 'live_alert')));
+        const failed = results.filter((r) => r.status === 'rejected').length;
+        toast(failed ? `Sent to ${targets.length - failed} of ${targets.length} people` : `Broadcast sent to ${targets.length} ${targets.length === 1 ? 'person' : 'people'}`, failed ? 'warn' : undefined);
+      },
+    });
+  };
+
+  const tagFor = (a: AgentCard): [string, 'l' | 'a' | 'n' | 'b'] => {
+    const t = getActivityTone(a.status, a.online);
+    if (t === 'offline') return ['Offline', 'n'];
+    if (t === 'idle') return ['Away', 'a'];
+    return /zoom|teams|meet/i.test(a.activeApp || '') ? ['Meeting', 'b'] : ['Working', 'l'];
+  };
+
+  const stateText = streamError || recordingError
+    || (isConnectingStream ? 'Asking the agent to start sharing…' : isStreaming ? null : streamState === 'Waiting for screen share' ? 'Waiting for the screen share to start…' : streamState);
+
+  return (
+    <>
+      <div className="ph">
+        <div>
+          <div className="sub"><span className="live"><span className="dot pulse" style={{ background: 'var(--green)' }} />{streaming} sessions online</span></div>
+          <h1>Live</h1>
         </div>
+        <div className="row">
+          <label htmlFor="livesearch" className="sr">Search live sessions</label>
+          <input id="livesearch" className="in" value={searchFilter} onChange={(e) => setSearchFilter(e.target.value)}
+            placeholder="Search people, apps, devices" style={{ width: 220 }} />
+          {canAlert && (
+            <button type="button" className="btn p" onClick={broadcast}><Icon name="send" size={14} color="#0C0F14" />Broadcast</button>
+          )}
+        </div>
+      </div>
+
+      <div className="row">
+        <Chips value={chip} onChange={setChip} options={[['All', agents.length], ['Working', counts.Working], ['Idle', counts.Idle], ['Offline', counts.Offline]] as const} />
+      </div>
+
+      {selectedEmployee && (
+        <section className="card" style={{ overflow: 'hidden', display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(min(100%,300px),1fr))' }}>
+          <div className="span2" style={{ position: 'relative', aspectRatio: '16/9', background: '#07080B' }}>
+            <video ref={videoRef} autoPlay playsInline muted
+              style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'contain', display: isStreaming ? 'block' : 'none' }} />
+            {!isStreaming && (
+              <div style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', padding: 24, textAlign: 'center' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14 }}>
+                  {isConnectingStream && <span className="spin" aria-hidden="true" />}
+                  <span className="sub" style={{ color: streamError || recordingError ? '#FF9A9A' : undefined }}>{stateText}</span>
+                  {!isConnectingStream && (
+                    <button type="button" className="btn sm" onClick={() => void connectToEmployee(selectedEmployee)}>
+                      <Icon name="refresh" size={14} />Try again
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+            {isStreaming && (
+              <span className="pill" style={{ position: 'absolute', top: 14, right: 14, background: '#FF5C5C', color: '#0C0F14', fontWeight: 600 }}>● LIVE</span>
+            )}
+            {isRecording && (
+              <span className="pill r" style={{ position: 'absolute', top: 14, left: 14 }}>● Recording</span>
+            )}
+          </div>
+          <div className="pad" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'nowrap' }}>
+              <div>
+                <div className="disp" style={{ fontSize: 18, fontWeight: 600 }}>{selectedEmployee.name}</div>
+                <div className="note">{[selAgent?.departmentName || 'Unassigned', selAgent?.hostname].filter(Boolean).join(' · ')}</div>
+              </div>
+              <button type="button" className="btn sm gh" onClick={closeTheater} aria-label="Close viewer"><Icon name="x" /></button>
+            </div>
+            <div className="kpis">
+              <div className="kpi">
+                <div className="l">Activity</div>
+                <div className="v" style={{ color: 'var(--lime)', fontSize: 22 }}>
+                  {selTeam?.avg_activity_pct == null ? '—' : `${Math.round(selTeam.avg_activity_pct)}%`}
+                </div>
+              </div>
+              <div className="kpi"><div className="l">Today</div><div className="v" style={{ fontSize: 22 }}>{selTeam ? hm(selTeam.total_seconds / 60) : '—'}</div></div>
+            </div>
+            <div>
+              <div className="note">Now</div>
+              <p style={{ margin: '6px 0 0', fontSize: 13, color: '#D5DAE3' }}>
+                {selAgent?.activeApp ? `Working in ${selAgent.activeApp}.` : 'No active app reported.'}
+              </p>
+            </div>
+            <div className="row" style={{ marginTop: 'auto' }}>
+              {canAlert && (
+                <button type="button" className="btn sm" onClick={() => message({ id: selectedEmployee.id, name: selectedEmployee.name })}>
+                  <Icon name="msg" size={13} />Message
+                </button>
+              )}
+              <button type="button" className="btn sm" disabled={!isStreaming} onClick={isRecording ? stopRecording : () => void startRecording()}>
+                {isRecording ? 'Stop recording' : 'Record clip'}
+              </button>
+              <button type="button" className="btn sm" disabled={!isStreaming} onClick={fullscreen}>Full screen</button>
+            </div>
+          </div>
+        </section>
       )}
 
       {agents.length === 0 ? (
-        <div style={{ ...styles.card, ...styles.emptyState }}>
-          No agents connected yet. Cards will appear here once an employee&apos;s agent comes online.
-        </div>
-      ) : filteredAgents.length === 0 ? (
-        <div style={{ ...styles.card, ...styles.emptyState }}>
-          No employees match the selected filters.
-        </div>
+        <div className="empty card">No agents connected yet. Cards appear here once an employee’s agent comes online.</div>
       ) : (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(260px,1fr))', gap: 14 }}>
-          {filteredAgents.map((agent) => (
-            (() => {
-              const activityTone = getActivityTone(agent.status, agent.online);
-              const activityLabel = getActivityLabel(agent.status, agent.online, agent.pendingScreenshots);
-              const activityColors = getActivityColors(activityTone);
-              const lastSeenLabel = formatLastSeen(agent.lastSeen, agent.online);
-              const currentAppLabel = agent.activeApp || 'No active app.';
-              const secondaryLabel = agent.departmentName || 'Unassigned';
-              const agentVersionLabel = agent.agentVersion ? `Agent v${agent.agentVersion}` : 'Agent version unknown';
-              const deviceLabel = [agent.hostname, agent.osPlatform].filter(Boolean).join(' · ');
-              const isInteractive = agent.online && !connectionInFlightRef.current;
-
-              return (
-                <button
-                  key={agent.employeeId}
-                  onClick={() => {
-                    if (!agent.online || connectionInFlightRef.current) return;
-                    void connectToEmployee({ id: agent.employeeId, name: agent.name });
-                  }}
-                  disabled={!agent.online}
-                  aria-label={agent.online ? `Monitor live for ${agent.name}` : `${agent.name} is offline`}
-                  title={agent.online ? `Monitor live: ${agent.name}` : `${agent.name} is offline`}
-                  style={{
-                    border: `1px solid ${activityColors.border}`,
-                    background: BRAND.surface,
-                    borderRadius: 18,
-                    overflow: 'hidden',
-                    boxShadow: agent.online ? '0 18px 40px rgba(6,118,71,.08)' : '0 18px 40px rgba(15,23,42,.05)',
-                    textAlign: 'left',
-                    cursor: isInteractive ? 'pointer' : 'default',
-                    transition: 'transform .18s ease, box-shadow .18s ease, border-color .18s ease',
-                    padding: 0,
-                    opacity: agent.online ? 1 : 0.92,
-                    outlineOffset: 3,
-                  }}
-                >
-              <div style={{ aspectRatio: '16/9', background: BRAND.canvas, position: 'relative', overflow: 'hidden' }}>
-                {agent.lastUrl ? (
-                  <img src={agent.lastUrl} alt={`Latest preview for ${agent.name}`} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                ) : (
-                  <div
-                    style={{
-                      position: 'absolute',
-                      inset: 0,
-                      display: 'flex',
-                      flexDirection: 'column',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      color: BRAND.muted,
-                      fontSize: 12,
-                      background: 'linear-gradient(180deg, rgba(247,248,251,.7), rgba(247,248,251,1))',
-                      gap: 8,
-                    }}
-                  >
-                    <span
-                      aria-hidden="true"
-                      style={{
-                        width: 44,
-                        height: 44,
-                        borderRadius: 999,
-                        display: 'grid',
-                        placeItems: 'center',
-                        background: 'rgba(255,255,255,.75)',
-                        border: `1px solid ${BRAND.border}`,
-                        fontSize: 18,
-                      }}
-                    >
-                      +
-                    </span>
-                    <span>Preview unavailable</span>
-                  </div>
-                )}
-                <div
-                  style={{
-                    position: 'absolute',
-                    inset: 0,
-                    background: 'linear-gradient(180deg, rgba(10,10,10,.08) 0%, rgba(10,10,10,.16) 24%, rgba(10,10,10,.34) 52%, rgba(10,10,10,.74) 82%, rgba(10,10,10,.9) 100%)',
-                    pointerEvents: 'none',
-                  }}
-                />
-                <div
-                  style={{
-                    position: 'absolute',
-                    inset: 'auto 12px 12px 12px',
-                    background: 'linear-gradient(180deg, rgba(10,10,10,.08), rgba(10,10,10,.76))',
-                    borderRadius: 14,
-                    padding: '40px 12px 12px',
-                    color: '#FFFFFF',
-                    boxShadow: 'inset 0 -1px 0 rgba(255,255,255,.08)',
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(230px,1fr))', gap: 12 }}>
+          {list.length ? list.map((a) => {
+            const [tag, tone] = tagFor(a);
+            const off = !a.online;
+            const on = selectedEmployee?.id === a.employeeId;
+            const team = teamById.get(a.employeeId);
+            const act = team?.avg_activity_pct;
+            const label = getActivityLabel(a.status, a.online, a.pendingScreenshots);
+            return (
+              <article key={a.employeeId} className="card" style={{ overflow: 'hidden', ...(on ? { borderColor: 'var(--lime)' } : {}) }}>
+                <div className="scr" style={{ aspectRatio: '16/9', padding: 0, ...(off ? { background: '#131821' } : {}) }}>
+                  {a.lastUrl ? (
+                    <img src={a.lastUrl} alt={`Latest screen from ${a.name}`} style={{ width: '100%', height: '100%', objectFit: 'cover', opacity: off ? 0.45 : 1 }} />
+                  ) : (
+                    <div style={{ flex: 1, display: 'grid', placeItems: 'center' }} className="note">No preview yet</div>
+                  )}
+                  <span className={`tag ${tone}`} style={{ left: 9, bottom: 9 }}>{tag}</span>
+                </div>
+                <div style={{ padding: '12px 13px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'nowrap' }}>
                     <div style={{ minWidth: 0 }}>
-                      <div style={{ fontSize: 15, fontWeight: 800, textShadow: '0 2px 10px rgba(0,0,0,.45)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={agent.name}>{agent.name}</div>
-                      <div style={{ fontSize: 11, color: 'rgba(255,255,255,.94)', textShadow: '0 2px 8px rgba(0,0,0,.42)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginTop: 4 }} title={secondaryLabel}>
-                        {secondaryLabel}
-                      </div>
-                      <div style={{ fontSize: 11, color: '#FFFFFF', textShadow: '0 2px 8px rgba(0,0,0,.42)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginTop: 3 }} title={currentAppLabel}>
-                        {currentAppLabel}
+                      <div style={{ fontWeight: 600, fontSize: 13.5 }}>{a.name}</div>
+                      <div className="note" style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={a.activeApp || label}>
+                        {off ? formatLastSeen(a.lastSeen, false, (at) => (localDate(at, td.zone) === localDate(new Date(), td.zone) ? td.time(at) : td.dateTime(at))) : a.activeApp || label}
                       </div>
                     </div>
-                    <div
-                      style={{
-                        flexShrink: 0,
-                        fontSize: 10,
-                        fontWeight: 800,
-                        letterSpacing: '.04em',
-                        textTransform: 'uppercase',
-                        padding: '6px 9px',
-                        borderRadius: 999,
-                        background: activityColors.bg,
-                        color: activityTone === 'offline' ? BRAND.ink : activityColors.fg,
-                        border: `1px solid ${activityColors.border}`,
-                        backdropFilter: 'blur(8px)',
-                        boxShadow: '0 10px 22px rgba(0,0,0,.22)',
-                      }}
-                      aria-label={`Activity status: ${activityLabel}`}
-                    >
-                      {activityLabel}
-                    </div>
+                    <span className="mono" style={{ fontSize: 12, color: off || act == null ? 'var(--mute)' : act > 75 ? 'var(--lime)' : 'var(--amber)' }}>
+                      {off || act == null ? '—' : `act ${Math.round(act)}%`}
+                    </span>
+                  </div>
+                  {(Number(a.pendingScreenshots) || 0) >= 5 && <Pill tone="a">{label}</Pill>}
+                  <div className="row" style={{ flexWrap: 'nowrap' }}>
+                    <button type="button" className={`btn sm ${on ? 'p' : ''}`} style={{ flex: 1 }} disabled={off}
+                      onClick={() => { if (!on) void connectToEmployee({ id: a.employeeId, name: a.name }); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>
+                      {off ? 'Offline' : on ? 'Watching' : 'Watch live'}
+                    </button>
+                    {canAlert && (
+                      <button type="button" className="btn sm" onClick={() => message({ id: a.employeeId, name: a.name })} aria-label={`Message ${a.name}`}>
+                        <Icon name="msg" size={14} />
+                      </button>
+                    )}
                   </div>
                 </div>
-              </div>
-
-              <div style={{ padding: '14px 14px 15px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
-                  <span style={{ fontSize: 11, fontWeight: 700, color: BRAND.mutedFaint }}>Session status</span>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11, color: BRAND.muted }} aria-label={`Connection state: ${agent.status}`}>
-                    <span style={{ width: 8, height: 8, borderRadius: '50%', background: activityColors.dot, display: 'inline-block' }} />
-                    {activityLabel}
-                  </span>
-                </div>
-                <div style={{ fontSize: 12, color: BRAND.muted, display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-                  <span>{lastSeenLabel}</span>
-                  <span
-                    style={{
-                      color: agent.online ? BRAND.blue : BRAND.mutedFaint,
-                      fontWeight: 700,
-                      textDecoration: agent.online ? 'underline' : 'none',
-                      textUnderlineOffset: 3,
-                    }}
-                  >
-                    {agent.online ? 'Monitor live' : 'Unavailable'}
-                  </span>
-                </div>
-                <div
-                  style={{
-                    marginTop: 10,
-                    paddingTop: 10,
-                    borderTop: `1px solid ${BRAND.border}`,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 10,
-                    fontSize: 11,
-                    color: BRAND.muted,
-                  }}
-                  title={deviceLabel || agent.deviceId || agentVersionLabel}
-                >
-                  <span style={{ fontWeight: 800, color: agent.agentVersion ? BRAND.ink : BRAND.mutedFaint }}>
-                    {agentVersionLabel}
-                  </span>
-                  {deviceLabel ? (
-                    <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: BRAND.mutedFaint }}>
-                      {deviceLabel}
-                    </span>
-                  ) : null}
-                </div>
-              </div>
-                </button>
-              );
-            })()
-          ))}
+              </article>
+            );
+          }) : <div className="empty card">Nobody matches. Clear the search or pick another filter.</div>}
         </div>
       )}
-
-      {selectedEmployee && (
-        <LiveWatchModal
-          videoRef={videoRef}
-          isConnecting={isConnectingStream}
-          isStreaming={isStreaming}
-          employeeName={selectedEmployee.name}
-          connectionState={streamState}
-          error={streamError || recordingError}
-          isEnlarged={isEnlarged}
-          isRecording={isRecording}
-          onClose={() => {
-            void stopLiveViewRequest();
-            disconnectRoom();
-            stopRecording();
-            setSelectedEmployee(null);
-            setIsEnlarged(false);
-          }}
-          onRefresh={() => void connectToEmployee(selectedEmployee)}
-          onStartRecording={startRecording}
-          onStopRecording={stopRecording}
-          onFullscreen={() => setIsEnlarged((value) => !value)}
-        />
-      )}
-    </div>
+    </>
   );
 }

@@ -6,8 +6,11 @@ import { emitSocketEvent } from '@/lib/socket';
 import { sendAttendanceWebhook } from '@/lib/erp-webhooks';
 import { clampLimit } from '@/lib/request-security';
 import { canMonitorAll, normalizeRole } from '@/lib/roles';
-import { BUSINESS_TIME_ZONE, getAutoCheckoutCutoffForTimestamp, getTimelineWindowForDate } from '@/lib/shifts';
+import { workspaceTimeZone, getAutoCheckoutCutoffForTimestamp, getTimelineWindowForDate } from '@/lib/shifts';
 import { attemptPolicy, captureLocation, recordTimelineEvent } from '@/lib/timeline-service';
+import { reconcileAutomaticCheckout } from '@/lib/attendance';
+import { checkShiftLate } from '@/lib/webhooks';
+import { tenantRoute } from '@/lib/tenant-context';
 
 function employeeStatusPayload(user: any, status: string, appName?: string | null) {
   const timestamp = new Date().toISOString();
@@ -21,66 +24,9 @@ function employeeStatusPayload(user: any, status: string, appName?: string | nul
   };
 }
 
-async function reconcileAutomaticCheckout(employeeId: string) {
-  const openRows = await sql`
-    SELECT id, check_in
-    FROM attendance
-    WHERE employee_id = ${employeeId}
-      AND check_out IS NULL
-    ORDER BY check_in ASC
-  `;
 
-  let closedCount = 0;
-  const now = Date.now();
-  for (const row of openRows || []) {
-    const cutoff = getAutoCheckoutCutoffForTimestamp(row.check_in, BUSINESS_TIME_ZONE);
-    const checkIn = new Date(row.check_in);
-    if (cutoff.getTime() > now || cutoff.getTime() <= checkIn.getTime()) continue;
-
-    await sql`
-      UPDATE breaks
-      SET end_time = ${cutoff},
-          duration_minutes = GREATEST(
-            0,
-            CEIL(EXTRACT(EPOCH FROM (${cutoff}::timestamptz - start_time)) / 60)::int
-          )
-      WHERE attendance_id = ${row.id}
-        AND end_time IS NULL
-    `;
-    const breakResult = await sql`
-      SELECT COALESCE(SUM(duration_minutes), 0) AS break_minutes
-      FROM breaks
-      WHERE attendance_id = ${row.id}
-    `;
-    const breakMinutes = Number(breakResult?.[0]?.break_minutes || 0);
-    await sql`
-      UPDATE attendance
-      SET check_out = ${cutoff},
-          total_minutes = GREATEST(
-            0,
-            FLOOR(EXTRACT(EPOCH FROM (${cutoff}::timestamptz - check_in)) / 60)::int
-            - ${breakMinutes}
-          ),
-          status = 'checked_out'
-      WHERE id = ${row.id}
-        AND check_out IS NULL
-    `;
-    closedCount += 1;
-  }
-
-  if (closedCount > 0) {
-    await sql`
-      INSERT INTO employee_status(employee_id, current_status, current_app, last_activity, updated_at)
-      VALUES(${employeeId}, 'checked_out', NULL, NOW(), NOW())
-      ON CONFLICT (employee_id) DO UPDATE
-      SET current_status = 'checked_out', current_app = NULL, last_activity = NOW(), updated_at = NOW()
-    `;
-  }
-  return closedCount;
-}
-
-export async function POST(req: NextRequest) {
-  const user = requireAuth(req);
+export const POST = tenantRoute(async function POST(req: NextRequest) {
+  const user = await requireAuth(req);
   if ('status' in user) return user;
 
   const { action, sessionId, appName, location } = await req.json();
@@ -104,7 +50,11 @@ export async function POST(req: NextRequest) {
           EXISTS(
             SELECT 1 FROM breaks b
             WHERE b.attendance_id = a.id AND b.end_time IS NULL
-          ) AS on_break
+          ) AS on_break,
+          -- Break totals so the desktop app can subtract breaks after a restart.
+          (SELECT COALESCE(SUM(EXTRACT(EPOCH FROM (b.end_time - b.start_time))), 0) * 1000
+             FROM breaks b WHERE b.attendance_id = a.id AND b.end_time IS NOT NULL) AS break_ms,
+          (SELECT MAX(b.start_time) FROM breaks b WHERE b.attendance_id = a.id AND b.end_time IS NULL) AS break_started_at
         FROM attendance a
         WHERE a.employee_id = ${user.sub} AND a.check_out IS NULL
         ORDER BY a.check_in DESC
@@ -114,6 +64,8 @@ export async function POST(req: NextRequest) {
         sessionId: attendance?.id || null,
         checkIn: attendance?.check_in || null,
         status: attendance ? (attendance.on_break ? 'break' : 'active') : 'offline',
+        breakMs: attendance ? Math.round(Number(attendance.break_ms) || 0) : null,
+        breakStartedAt: attendance?.break_started_at ? new Date(attendance.break_started_at).getTime() : null,
       });
     }
 
@@ -206,6 +158,7 @@ export async function POST(req: NextRequest) {
       await emitSocketEvent('employee-status', employeeStatusPayload(user, 'working', appName), { toAdmins: true });
       await emitSocketEvent('employee-work-started', employeeStatusPayload(user, 'working', appName), { toAdmins: true });
       await sendAttendanceWebhook({ event: 'attendance.check_in', user, attendanceId: attendance.id });
+      checkShiftLate(user.sub, attendance.id, attendance.check_in); // webhooks: shift.late (first session of the shift only)
       if(location) {
         try {
           const evidence=await captureLocation(user.sub,location);
@@ -442,17 +395,17 @@ export async function POST(req: NextRequest) {
 
     return err(e?.message || 'Internal server error', 500);
   }
-}
+});
 
-export async function GET(req: NextRequest) {
-  const user = requireAuth(req);
+export const GET = tenantRoute(async function GET(req: NextRequest) {
+  const user = await requireAuth(req);
   if ('status' in user) return user;
   const role = normalizeRole(user.role);
   const { sub } = user;
   const { searchParams } = new URL(req.url);
   const date = searchParams.get('date') || new Date().toISOString().slice(0, 10);
   const limit = clampLimit(searchParams.get('limit'), 200, 500);
-  const timelineRange = getTimelineWindowForDate(date, BUSINESS_TIME_ZONE);
+  const timelineRange = getTimelineWindowForDate(date, workspaceTimeZone());
 
   try {
     let rows;
@@ -485,4 +438,4 @@ export async function GET(req: NextRequest) {
     console.error('GET /api/sessions error:', e?.message || e);
     return err(e?.message || 'Internal server error', 500);
   }
-}
+});

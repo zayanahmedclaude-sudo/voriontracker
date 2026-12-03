@@ -1,11 +1,12 @@
 import { NextRequest } from 'next/server';
 import { err, ok } from '@/lib/api';
 import { resetPasswordWithToken, UserServiceError } from '@/lib/user';
+import { tenantRoute } from '@/lib/tenant-context';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
-export async function POST(req: NextRequest) {
+export const POST = tenantRoute(async function POST(req: NextRequest) {
   let body;
   try {
     body = await req.json();
@@ -35,4 +36,4 @@ export async function POST(req: NextRequest) {
     if (e instanceof UserServiceError) return err(e.message, e.status);
     return err(e?.message || 'Failed to reset password', 500);
   }
-}
+});

@@ -12,6 +12,8 @@ import {
   canViewFlags,
   normalizeRole,
 } from '@/lib/roles';
+import { emitWorkspaceEvent } from '@/lib/webhooks';
+import { tenantRoute } from '@/lib/tenant-context';
 
 function parseEmailList(value: FormDataEntryValue | null) {
   return String(value || '')
@@ -71,8 +73,8 @@ async function saveFlaggedScreenshotToR2(screenshot: { id: string; file_url: str
   return { url: r2Object.url, name: flaggedName };
 }
 
-export async function GET(req: NextRequest) {
-  const user = requireAuth(req);
+export const GET = tenantRoute(async function GET(req: NextRequest) {
+  const user = await requireAuth(req);
   if ('status' in user) return user;
   const role = normalizeRole(user.role);
   if (!canViewFlags(role)) return err('Forbidden', 403);
@@ -109,6 +111,10 @@ export async function GET(req: NextRequest) {
         sf.email_sent_at,
         sf.created_at,
         sf.updated_at,
+        sf.status,
+        sf.resolved_at,
+        sf.resolution_note,
+        resolver.full_name AS resolved_by_name,
         s.id AS screenshot_id,
         COALESCE(sf.flagged_screenshot_url, ${screenshotUrlExpression}) AS screenshot_url,
         ${screenshotUrlExpression} AS original_screenshot_url,
@@ -120,6 +126,7 @@ export async function GET(req: NextRequest) {
       JOIN screenshots s ON s.id = sf.screenshot_id
       JOIN public.profiles employee ON employee.id = sf.employee_id
       JOIN public.profiles flagged_by ON flagged_by.id = sf.flagged_by
+      LEFT JOIN public.profiles resolver ON resolver.id = sf.resolved_by
       ${filters.length ? `WHERE ${filters.join(' AND ')}` : ''}
       ORDER BY sf.created_at DESC`,
       values,
@@ -130,10 +137,10 @@ export async function GET(req: NextRequest) {
     console.error('GET /api/screenshot-flags error:', e?.message || e);
     return err(e?.message || 'Failed to load screenshot flags', 500);
   }
-}
+});
 
-export async function POST(req: NextRequest) {
-  const user = requireAuth(req);
+export const POST = tenantRoute(async function POST(req: NextRequest) {
+  const user = await requireAuth(req);
   if ('status' in user) return user;
   const role = normalizeRole(user.role);
   if (!canCreateScreenshotFlags(role)) return err('Forbidden', 403);
@@ -315,6 +322,7 @@ export async function POST(req: NextRequest) {
       )
       RETURNING id, created_at
     `;
+    emitWorkspaceEvent('screenshot.flagged', { flagId: String(flag.id), screenshotId: String(screenshot.id), employee: { id: String(screenshot.employee_id), name: screenshot.employee_name ?? null }, reason: comment, flaggedBy: { id: user.sub, name: user.name ?? null }, createdAt: flag.created_at });
 
     return ok({
       id: flag.id,
@@ -329,4 +337,4 @@ export async function POST(req: NextRequest) {
     console.error('POST /api/screenshot-flags error:', e?.message || e);
     return err(e?.message || 'Failed to save screenshot flag', 500);
   }
-}
+});

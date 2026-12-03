@@ -1,6 +1,12 @@
 import { timingSafeEqual } from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { runScreenshotRetention } from '@/lib/screenshot-retention';
+import { tenantRoute } from '@/lib/tenant-context';
+
+// Screenshot retention stays with this cron (see lib/retention.ts for the split).
+// The period is the workspace's Privacy & compliance setting (14 days before
+// migrations/20261212_insights.sql), and people on legal hold are skipped.
+// The result also reports retentionDays and heldPeople.
 
 export const runtime = 'nodejs';
 export const maxDuration = 30;
@@ -23,7 +29,7 @@ function isAuthorized(req: NextRequest) {
   return expectedBuffer.length === actualBuffer.length && timingSafeEqual(expectedBuffer, actualBuffer);
 }
 
-export async function GET(req: NextRequest) {
+export const GET = tenantRoute(async function GET(req: NextRequest) {
   if (!isAuthorized(req)) return json({ error: 'Unauthorized' }, 401);
   if (!process.env.DATABASE_URL) return json({ error: 'Server misconfigured' }, 500);
 
@@ -39,4 +45,4 @@ export async function GET(req: NextRequest) {
     });
     return json({ success: false, error: 'Failed to run screenshot retention cleanup' }, 500);
   }
-}
+});

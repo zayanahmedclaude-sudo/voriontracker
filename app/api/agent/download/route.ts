@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/api';
+import { tenantRoute } from '@/lib/tenant-context';
 
 const downloadUrls: Record<string, string | undefined> = {
   win: process.env.NEXT_PUBLIC_AGENT_WINDOWS_DOWNLOAD_URL || process.env.NEXT_PUBLIC_AGENT_WIN_URL,
@@ -13,8 +14,8 @@ const fileNames: Record<string, string> = {
   linux: 'vorion-tracker-agent.tar.gz',
 };
 
-export async function GET(req: NextRequest) {
-  const user = requireAuth(req);
+export const GET = tenantRoute(async function GET(req: NextRequest) {
+  const user = await requireAuth(req);
   if ('status' in user) return user;
 
   const platform = req.nextUrl.searchParams.get('platform')?.toLowerCase();
@@ -31,4 +32,4 @@ export async function GET(req: NextRequest) {
   }
 
   return NextResponse.redirect(downloadUrl);
-}
+});

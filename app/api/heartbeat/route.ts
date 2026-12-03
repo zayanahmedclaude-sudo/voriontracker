@@ -1,3 +1,4 @@
+import { isValidZone } from '@/lib/shift-resolve';
 import { NextRequest } from 'next/server';
 import { sql } from '@/lib/db';
 import { requireAuth, ok, err } from '@/lib/api';
@@ -7,11 +8,12 @@ import { ensureMonitoringSchema } from '@/lib/schema';
 import { requireAgentProtocol } from '@/lib/screenshot-protocol';
 import { agentOk } from '@/lib/agent-version';
 import { checkScreenshotSilence, raiseCaptureHealthAlert } from '@/lib/capture-health';
+import { tenantRoute } from '@/lib/tenant-context';
 
-export async function POST(req: NextRequest) {
+export const POST = tenantRoute(async function POST(req: NextRequest) {
   const protocolError = requireAgentProtocol(req);
   if (protocolError) return protocolError;
-  const user = requireAuth(req);
+  const user = await requireAuth(req);
   if ('status' in user) return user;
   await ensureMonitoringSchema();
 
@@ -21,7 +23,7 @@ export async function POST(req: NextRequest) {
   } catch {
     return err('Invalid or empty JSON body', 400);
   }
-  const { currentApp, activityPct, status: currentStatus, deviceId, hostname, appVersion, osPlatform, osVersion, installScope, capture } = body;
+  const { currentApp, activityPct, status: currentStatus, deviceId, hostname, appVersion, osPlatform, osVersion, installScope, capture, timeZone } = body;
   // Presence freshness must use the server clock. Agent clocks can be skewed,
   // which otherwise makes one dashboard consider a heartbeat stale while
   // another has just received the corresponding live event.
@@ -41,6 +43,17 @@ export async function POST(req: NextRequest) {
       SET current_status = ${statusValue}, current_app = ${currentApp ?? null}, last_activity = ${now}, updated_at = NOW(),
           pending_screenshots = ${pendingScreenshots}
     `;
+
+    // The desktop app sends the computer's time zone. Keep when it first differed,
+    // so People can show "time zone changed: travelling?" after 24 hours.
+    if (typeof timeZone === 'string' && timeZone.length <= 64 && isValidZone(timeZone)) {
+      await sql`
+        UPDATE public.profiles
+           SET detected_time_zone = ${timeZone},
+               detected_time_zone_since = CASE WHEN detected_time_zone IS DISTINCT FROM ${timeZone} THEN NOW() ELSE detected_time_zone_since END
+         WHERE id = ${user.sub} AND detected_time_zone IS DISTINCT FROM ${timeZone}
+      `.catch(() => null);
+    }
 
     if (deviceId) {
       await sql`
@@ -98,4 +111,4 @@ export async function POST(req: NextRequest) {
     console.error('POST /api/heartbeat error:', e?.message || e);
     return err(e?.message || 'Internal server error', 500);
   }
-}
+});

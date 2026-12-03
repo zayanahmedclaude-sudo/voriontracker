@@ -4,8 +4,9 @@ import { requireAuth, ok, err } from '@/lib/api';
 import { AGENT_TRACKED_ROLES, canViewReports, isSelfScopedRole, normalizeRole } from '@/lib/roles';
 import { ensureMonitoringSchema } from '@/lib/schema';
 import { LIVE_HEARTBEAT_STALE_SECONDS, normalizePresenceStatus } from '@/lib/status';
-import { BUSINESS_TIME_ZONE, isWithinForcedCheckoutWindow } from '@/lib/shifts';
+import { workspaceTimeZone, isWithinForcedCheckoutWindow } from '@/lib/shifts';
 import { cached } from '@/lib/cache';
+import { tenantRoute } from '@/lib/tenant-context';
 
 const LIVE_STATUS_CACHE_SECONDS = 5;
 
@@ -26,7 +27,7 @@ function parseSince(value: string | null) {
 }
 
 function rowToStatus(row: any): LiveStatusRow {
-  const forceCheckedOut = isWithinForcedCheckoutWindow(new Date(), BUSINESS_TIME_ZONE);
+  const forceCheckedOut = isWithinForcedCheckoutWindow(new Date(), workspaceTimeZone());
   const rawStatus = row.last_activity
     && new Date(row.last_activity).getTime() >= Date.now() - LIVE_HEARTBEAT_STALE_SECONDS * 1000
     ? row.current_status
@@ -43,8 +44,8 @@ function rowToStatus(row: any): LiveStatusRow {
   };
 }
 
-export async function GET(req: NextRequest) {
-  const user = requireAuth(req);
+export const GET = tenantRoute(async function GET(req: NextRequest) {
+  const user = await requireAuth(req);
   if ('status' in user) return user;
 
   const role = normalizeRole(user.role);
@@ -112,4 +113,4 @@ export async function GET(req: NextRequest) {
     console.error('GET /api/dashboard/live-status error:', e?.message || e);
     return err(e?.message || 'Internal server error', 500);
   }
-}
+});

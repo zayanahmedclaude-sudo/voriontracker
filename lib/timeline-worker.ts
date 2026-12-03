@@ -1,7 +1,8 @@
 import { sql } from './db';
 import { preferencesFor, timelineDetails, visibleEmployeeIds } from './timeline-service';
 import { scheduledWindow, nextExportAt } from './timeline-policy';
-import { addDays, BUSINESS_TIME_ZONE, getWindowDateInTimeZone } from './shifts';
+import { addDays, workspaceTimeZone, currentShiftDate } from './shifts';
+import { getSettings } from './settings';
 import { makeTimelineExport } from './timeline-export';
 import { sendScreenshotFlagReportEmail, hasSmtpConfig } from './mailer';
 import { normalizeRole } from './roles';
@@ -11,7 +12,8 @@ import { ensureTimelineSchema } from './timeline-schema';
 export async function collectTimelineNotifications(user: TokenPayload) {
   const prefs=await preferencesFor(user.sub), ids=await visibleEmployeeIds(user);
   if(!ids.length)return;
-  const date=getWindowDateInTimeZone(new Date(),16,BUSINESS_TIME_ZONE);
+  await getSettings().catch(()=>null); // loads the workspace shift
+  const date=currentShiftDate();
   const {configs}=await timelineDetails(ids);
   const employees=await sql`SELECT p.id,p.full_name,es.current_status,es.last_activity,
     (SELECT MIN(check_in) FROM attendance a WHERE a.employee_id=p.id AND check_in>=${date}::date+INTERVAL '11 hours') AS check_in,
@@ -32,7 +34,7 @@ export async function collectTimelineNotifications(user: TokenPayload) {
     if(Number(r.minutes)>=540)await add(r.id,`${date}:${r.id}:target`,`${r.full_name} reached 100% of the daily work target.`);
   }
   const flags=await sql`SELECT * FROM timeline_events WHERE employee_id=ANY(${ids}::uuid[]) AND flagged=TRUE AND created_at>NOW()-INTERVAL '24 hours'`;
-  for(const event of flags){const employee=employees.find((r:any)=>r.id===event.employee_id);await add(event.employee_id,`flag:${event.id}`,`${employee?.full_name || 'Employee'}: ${event.label} at ${new Date(event.created_at).toLocaleTimeString('en-GB',{timeZone:BUSINESS_TIME_ZONE})}. ${event.detail}`,true);}
+  for(const event of flags){const employee=employees.find((r:any)=>r.id===event.employee_id);await add(event.employee_id,`flag:${event.id}`,`${employee?.full_name || 'Employee'}: ${event.label} at ${new Date(event.created_at).toLocaleTimeString('en-GB',{timeZone:workspaceTimeZone()})}. ${event.detail}`,true);}
   if(prefs.weeklyEmail && new Date(`${date}T12:00:00Z`).getUTCDay()===1) await add(user.sub,`weekly:${date}`,`Weekly timeline summary ending ${date}`);
 }
 export async function runTimelineWorker() {
@@ -65,7 +67,7 @@ export async function runTimelineWorker() {
       const [owner]=await sql`SELECT id,full_name,role,department_id FROM public.profiles WHERE id=${job.user_id} AND COALESCE(account_status,'active')='active'`;
       if(!owner){await sql`UPDATE timeline_exports SET enabled=FALSE,lease_until=NULL WHERE id=${job.id}`;continue;}
       const user:TokenPayload={sub:owner.id,name:owner.full_name,role:normalizeRole(owner.role),teamId:owner.department_id};
-      const end=addDays(getWindowDateInTimeZone(new Date(),16,BUSINESS_TIME_ZONE),-1),start=addDays(end,job.frequency==='weekly'?-6:job.frequency==='monthly'?-29:0);
+      const end=addDays(currentShiftDate(),-1),start=addDays(end,job.frequency==='weekly'?-6:job.frequency==='monthly'?-29:0);
       const content=await makeTimelineExport(user,start,end,job.format);
       await sendScreenshotFlagReportEmail({to:[job.recipient],subject:`Vorion ${job.frequency} timeline report`,text:`Employee timeline for ${start} to ${end}.`,html:'',attachments:[{filename:`timeline-${start}-${end}.${job.format}`,content}]});
       await sql`UPDATE timeline_exports SET next_run=${nextExportAt(job.frequency)},last_sent=NOW(),last_error=NULL,lease_until=NULL WHERE id=${job.id}`;sent++;

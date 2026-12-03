@@ -23,7 +23,7 @@ export default function Root() {
       }
     } catch {}
 
-    router.replace(user && token || hasStoredSession ? '/dashboard' : '/login');
+    router.replace(user && token || hasStoredSession ? '/home' : '/login');
   }, [hasHydrated, router, token, user]);
 
   return (
@@ -32,9 +32,8 @@ export default function Root() {
         minHeight: '100vh',
         display: 'grid',
         placeItems: 'center',
-        background: '#F7F8FB',
-        color: '#0A0A0A',
-        fontFamily: 'ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif',
+        background: 'var(--bg)',
+        color: 'var(--ink)',
       }}
     >
       <p style={{ opacity: 0.72, letterSpacing: '0.04em', textTransform: 'uppercase', fontSize: 12 }}>

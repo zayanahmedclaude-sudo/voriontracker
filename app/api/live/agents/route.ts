@@ -4,8 +4,9 @@ import { requireAuth, err, ok } from '@/lib/api';
 import { LIVE_MONITORED_ROLES, canAccessLiveMonitor, normalizeRole } from '@/lib/roles';
 import { LIVE_HEARTBEAT_STALE_SECONDS } from '@/lib/status';
 import { ensureMonitoringSchema, ensureRoleFeatureSchema } from '@/lib/schema';
-import { BUSINESS_TIME_ZONE, isWithinForcedCheckoutWindow } from '@/lib/shifts';
+import { workspaceTimeZone, isWithinForcedCheckoutWindow } from '@/lib/shifts';
 import { cached } from '@/lib/cache';
+import { tenantRoute } from '@/lib/tenant-context';
 
 // Shared by every live-monitor viewer; heartbeats arrive every 30s anyway.
 const LIVE_AGENTS_CACHE_SECONDS = 10;
@@ -13,8 +14,8 @@ const LIVE_AGENTS_CACHE_SECONDS = 10;
 export const dynamic = 'force-dynamic';
 const LIVE_HEARTBEAT_STALE_MS = LIVE_HEARTBEAT_STALE_SECONDS * 1000;
 
-export async function GET(req: NextRequest) {
-  const user = requireAuth(req);
+export const GET = tenantRoute(async function GET(req: NextRequest) {
+  const user = await requireAuth(req);
   if ('status' in user) return user;
   if (!canAccessLiveMonitor(normalizeRole(user.role))) return err('Forbidden', 403);
   await ensureRoleFeatureSchema();
@@ -77,7 +78,7 @@ export async function GET(req: NextRequest) {
   `, [LIVE_MONITORED_ROLES]));
 
   const results = [];
-  const forceCheckedOut = isWithinForcedCheckoutWindow(new Date(), BUSINESS_TIME_ZONE);
+  const forceCheckedOut = isWithinForcedCheckoutWindow(new Date(), workspaceTimeZone());
   for (const row of rows) {
       const lastSeen = row.last_activity || row.last_screenshot_at || null;
       const rawStatus = String(row.current_status || 'offline').toLowerCase();
@@ -107,4 +108,4 @@ export async function GET(req: NextRequest) {
     }
 
   return ok(results);
-}
+});

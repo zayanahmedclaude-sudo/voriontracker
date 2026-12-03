@@ -4,6 +4,9 @@ import { getTokenFromRequest } from './auth';
 import type { NextRequest } from 'next/server';
 import type { TokenPayload } from './auth';
 import { recordResponse } from './runtime-metrics';
+import { checkRequestPermission } from './access';
+import { moduleDef, opLabel } from './access-model';
+import { getSettings } from './settings';
 
 const noStoreHeaders = {
   'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
@@ -45,6 +48,9 @@ export const cachedOk = (data: unknown, seconds: number, status = 200) => (recor
   status,
   headers: {
     'Cache-Control': `private, max-age=${seconds}, stale-while-revalidate=${seconds}`,
+    // The browser cache is keyed by URL; without this, a response cached for
+    // one signed-in person is served to the next person on the same browser.
+    Vary: 'Authorization',
   },
 }));
 function errorMessage(msg: unknown) {
@@ -70,15 +76,42 @@ export function getErrorMessage(error: unknown, fallback = 'Internal server erro
   return message === 'Internal server error' ? fallback : message;
 };
 
-export function requireAuth(req: NextRequest): TokenPayload | NextResponse {
-  const user = getTokenFromRequest(req);
-  if (!user) return err('Unauthorized', 401);
-  return user;
+// Roles & access: a route listed in lib/access-model.ts API_RULES is refused
+// when the person's role had that operation removed in Roles & access.
+async function permissionDenied(req: NextRequest, user: TokenPayload): Promise<NextResponse | null> {
+  try {
+    const refused = await checkRequestPermission(user.sub, user.role, req.nextUrl.pathname, req.method, req.nextUrl.search);
+    if (!refused) return null;
+    const [module, op] = refused;
+    recordResponse(403);
+    return NextResponse.json(
+      { error: `Your role can’t ${opLabel(op).toLowerCase()} ${moduleDef(module)?.label.toLowerCase() || module}.`, code: 'permission_denied', module, op },
+      { status: 403, headers: noStoreHeaders },
+    );
+  } catch (e) {
+    // Never lock everyone out because the permissions table can't be read;
+    // the route's own role checks still apply.
+    console.error('[access] permission check failed:', (e as Error)?.message || e);
+    return null;
+  }
 }
 
-export function requireRole(req: NextRequest, ...roles: string[]): TokenPayload | NextResponse {
+/** Loads the workspace shift into lib/shifts (settings are cached for 30 s). */
+export async function syncWorkspaceShift() {
+  await getSettings().catch(() => null);
+}
+
+export async function requireAuth(req: NextRequest): Promise<TokenPayload | NextResponse> {
+  const user = getTokenFromRequest(req);
+  if (!user) return err('Unauthorized', 401);
+  const [denied] = await Promise.all([permissionDenied(req, user), syncWorkspaceShift()]);
+  return denied || user;
+}
+
+export async function requireRole(req: NextRequest, ...roles: string[]): Promise<TokenPayload | NextResponse> {
   const user = getTokenFromRequest(req);
   if (!user) return err('Unauthorized', 401);
   if (!roles.includes(user.role)) return err('Forbidden', 403);
-  return user;
+  const [denied] = await Promise.all([permissionDenied(req, user), syncWorkspaceShift()]);
+  return denied || user;
 }

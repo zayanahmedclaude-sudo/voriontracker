@@ -1,7 +1,8 @@
 import { activityMinutes, csvCell } from './timeline-view';
 import { getDailyReportData } from './reports-handler';
 import { isSelfScopedRole, normalizeRole } from './roles';
-import { addDays } from './shifts';
+import { addDays, dayRule, workspaceTimeZone } from './shifts';
+import { csvTimestamp, fmtDate, fmtTime, zoneShort } from './format';
 import type { TokenPayload } from './auth';
 
 export function summaryPdf(lines: string[]) {
@@ -33,14 +34,17 @@ export async function makeTimelineExport(user: TokenPayload, start: string, end:
       const attendance = (row.audit || []).filter((e:any)=>e.kind==='attendance');
       const firstIn = attendance.find((e:any)=>e.label==='Checked in')?.at;
       const lastOut = attendance.filter((e:any)=>e.label==='Checked out').at(-1)?.at;
-      const localTime = (value?: string) => value ? new Date(value).toLocaleString('en-GB', {timeZone:'Asia/Karachi',hour12:false}) : '';
+      // Local times in the workspace zone in force on that shift date.
+      const zone = dayRule(date).timeZone || workspaceTimeZone() || 'UTC';
+      const localTime = (value?: string) => value ? `${fmtDate(value, zone, {dateFormat:'yyyy-MM-dd'})} ${fmtTime(value, zone, {clock24h:true})}` : '';
       const recordedStatus = (row.logs || []).some((log:any)=>log.type==='attendance') ? 'Attendance recorded' : 'No attendance';
-      records.push([date,row.name,recordedStatus,Math.round(totals.work),Math.round(totals.idle),Math.round(totals.break),totals.work+totals.idle?Math.round(totals.work/(totals.work+totals.idle)*100):'',(row.audit||[]).filter((e:any)=>e.flagged).length,localTime(firstIn),localTime(lastOut)]);
+      records.push([date,row.name,recordedStatus,Math.round(totals.work),Math.round(totals.idle),Math.round(totals.break),totals.work+totals.idle?Math.round(totals.work/(totals.work+totals.idle)*100):'',(row.audit||[]).filter((e:any)=>e.flagged).length,localTime(firstIn),localTime(lastOut),zone,csvTimestamp(firstIn),csvTimestamp(lastOut)]);
     }
   }
-  const headers=['Shift date','Employee','Attendance','Work min','Idle min','Break min','Productivity %','Flagged','First check-in (Asia/Karachi)','Last check-out (Asia/Karachi)'];
+  const headers=['Shift date','Employee','Attendance','Work min','Idle min','Break min','Productivity %','Flagged','First check-in (local)','Last check-out (local)','Time zone','First check-in (UTC ISO)','Last check-out (UTC ISO)'];
   if(format==='csv') return Buffer.from('\ufeff'+[headers,...records].map(r=>r.map(csvCell).join(',')).join('\r\n'));
-  const lines=[`VORION | Employee timeline summary`,`${start} to ${end} | Asia/Karachi | 4PM-7AM | Target: 9 hours`,'', 'Work, idle and break durations are recorded minutes.',''];
+  const rule=dayRule(end), zone=rule.timeZone || workspaceTimeZone() || 'UTC';
+  const lines=[`VORION | Employee timeline summary`,`${start} to ${end} | ${zone} (${zoneShort(zone)}) | Report day ${rule.start}-${rule.end}${rule.end<=rule.start?' +1':''} | Target: 9 hours`,'', 'Work, idle and break durations are recorded minutes.',''];
   for(const r of records) lines.push(`${r[0]} | ${r[1]}`.slice(0,95),`Status: ${r[2]} | Work: ${r[3]}m | Idle: ${r[4]}m | Break: ${r[5]}m`,`Productivity: ${r[6]===''?'No data':`${r[6]}%`} | Flagged events: ${r[7]}`,'');
   return summaryPdf(lines);
 }

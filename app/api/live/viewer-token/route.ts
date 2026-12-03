@@ -2,8 +2,9 @@ import { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
 import { requireAuth, err, ok } from '@/lib/api';
-import { createLiveKitToken, getLiveKitRoomName } from '@/lib/livekit';
+import { canAccessEmployeeLive, createLiveKitToken, getLiveKitRoomName } from '@/lib/livekit';
 import { canAccessLiveMonitor, normalizeRole } from '@/lib/roles';
+import { tenantRoute } from '@/lib/tenant-context';
 
 export const dynamic = 'force-dynamic';
 
@@ -37,14 +38,15 @@ function rateLimitResponse(retryAfterMs: number) {
   );
 }
 
-export async function POST(req: NextRequest) {
-  const user = requireAuth(req);
+export const POST = tenantRoute(async function POST(req: NextRequest) {
+  const user = await requireAuth(req);
   if ('status' in user) return user;
   if (!canAccessLiveMonitor(normalizeRole(user.role))) return err('Forbidden', 403);
 
   const { employeeId, requestId } = await req.json();
   if (!employeeId) return err('employeeId is required', 400);
   if (!requestId) return err('requestId is required', 400);
+  if (!canAccessEmployeeLive(user, String(employeeId))) return err('Employee is not currently streaming', 404);
 
   const [attendance] = await sql`
     SELECT a.id, a.employee_id, p.full_name
@@ -108,4 +110,4 @@ export async function POST(req: NextRequest) {
     console.error('[live/viewer-token] failed', error?.stack || error);
     return err(error?.message || 'Failed to create viewer token', 500);
   }
-}
+});

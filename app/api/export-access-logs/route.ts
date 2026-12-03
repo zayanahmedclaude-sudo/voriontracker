@@ -2,9 +2,10 @@ import { NextRequest } from 'next/server';
 import { err, ok, requireAuth } from '@/lib/api';
 import { createExportAccessLog, listExportAccessLogs } from '@/lib/export-access';
 import { normalizeRole } from '@/lib/roles';
+import { tenantRoute } from '@/lib/tenant-context';
 
-export async function GET(req: NextRequest) {
-  const user = requireAuth(req);
+export const GET = tenantRoute(async function GET(req: NextRequest) {
+  const user = await requireAuth(req);
   if ('status' in user) return user;
 
   if (normalizeRole(user.role) !== 'superadmin') {
@@ -20,10 +21,10 @@ export async function GET(req: NextRequest) {
     console.error('GET /api/export-access-logs error:', error?.message || error);
     return err('Internal server error', 500);
   }
-}
+});
 
-export async function POST(req: NextRequest) {
-  const user = requireAuth(req);
+export const POST = tenantRoute(async function POST(req: NextRequest) {
+  const user = await requireAuth(req);
   if ('status' in user) return user;
 
   try {
@@ -48,4 +49,4 @@ export async function POST(req: NextRequest) {
     console.error('POST /api/export-access-logs error:', error?.message || error);
     return err('Internal server error', 500);
   }
-}
+});

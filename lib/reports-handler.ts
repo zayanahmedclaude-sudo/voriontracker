@@ -10,14 +10,16 @@ import { cached } from '@/lib/cache';
 import { AGENT_TRACKED_ROLES, canViewReports, isSelfScopedRole, normalizeRole } from '@/lib/roles';
 import { LIVE_HEARTBEAT_STALE_SECONDS, normalizePresenceStatus } from '@/lib/status';
 import {
-  AUTO_CHECKOUT_HOUR,
-  BUSINESS_TIME_ZONE,
+  workspaceTimeZone,
+  SHIFT_END,
+  SHIFT_START,
+  currentShiftDate,
   getTimelineAutoCheckoutCutoffForDate,
   getShiftWindowsForDate,
   getTimelineWindowForDate,
-  getWindowDateInTimeZone,
   isTimestampWithinShiftWindows,
 } from '@/lib/shifts';
+import { clientShiftWindows } from '@/lib/workforce';
 
 type TimelineRange = { start: Date; end: Date; startIso: string; endIso: string };
 type TimelineLog = {
@@ -52,22 +54,41 @@ function reportScope(context: { userSub: string; isEmployee: boolean; isClient: 
 }
 
 function cachedDailyReport(date: string, context: ReportsContext) {
-  const today = getWindowDateInTimeZone(new Date(), 16, BUSINESS_TIME_ZONE);
+  const today = currentShiftDate();
   const ttl = date >= today ? TODAY_REPORT_TTL_SECONDS : PAST_REPORT_TTL_SECONDS;
-  return cached(`reports:daily:${reportScope(context)}:${date}:${context.summaryOnly ? 'summary' : 'full'}`, ttl, () => getDailyReportData(date, context));
+  // The shift is part of the key so a Settings change never serves the old window.
+  const shift = `${SHIFT_START}-${SHIFT_END}-${workspaceTimeZone()}`;
+  return cached(`reports:daily:${reportScope(context)}:${date}:${shift}:${context.summaryOnly ? 'summary' : 'full'}`, ttl, () => getDailyReportData(date, context));
 }
-const AUTO_CHECKOUT_SQL = `
+
+/** Every tracked person's daily report row for one shift date (admin scope, cached). */
+export function getAllDailyRows(date: string) {
+  return cachedDailyReport(date, { userSub: '00000000-0000-0000-0000-000000000000', isEmployee: false, isClient: false, summaryOnly: true } as ReportsContext)
+    .then((r: any) => (Array.isArray(r?.rows) ? r.rows : []));
+}
+
+// SQL for "one hour after the workspace shift ends" for the shift a check_in belongs to.
+// Built per query because the shift comes from Settings. Values are numbers or a validated zone.
+function autoCheckoutSql() {
+  const tz = workspaceTimeZone().replace(/'/g, '');
+  const [sh, sm] = SHIFT_START.split(':').map(Number);
+  const [eh, em] = SHIFT_END.split(':').map(Number);
+  const start = sh * 60 + sm;
+  const end = eh * 60 + em;
+  const endsNextDay = end <= start ? 1 : 0;
+  return `
   (
     (
-      date_trunc('day', check_in AT TIME ZONE '${BUSINESS_TIME_ZONE}') +
+      date_trunc('day', check_in AT TIME ZONE '${tz}') +
       CASE
-        WHEN EXTRACT(HOUR FROM check_in AT TIME ZONE '${BUSINESS_TIME_ZONE}') >= 16
-          THEN INTERVAL '1 day ${AUTO_CHECKOUT_HOUR} hours'
-        ELSE INTERVAL '${AUTO_CHECKOUT_HOUR} hours'
+        WHEN EXTRACT(HOUR FROM check_in AT TIME ZONE '${tz}') * 60 + EXTRACT(MINUTE FROM check_in AT TIME ZONE '${tz}') >= ${start}
+          THEN INTERVAL '${endsNextDay} day ${end + 60} minutes'
+        ELSE INTERVAL '${endsNextDay - 1} day ${end + 60} minutes'
       END
-    ) AT TIME ZONE '${BUSINESS_TIME_ZONE}'
+    ) AT TIME ZONE '${tz}'
   )
 `;
+}
 
 function isValidReportDate(value: string | null | undefined) {
   return Boolean(value && /^\d{4}-\d{2}-\d{2}$/.test(value));
@@ -141,7 +162,8 @@ function toTime(value: string | Date | null | undefined, fallback?: Date) {
 }
 
 function minuteFromRange(value: number, range: TimelineRange) {
-  return Math.max(0, Math.min(15 * 60, Math.round((value - range.start.getTime()) / 60000)));
+  const max = Math.round((range.end.getTime() - range.start.getTime()) / 60000);
+  return Math.max(0, Math.min(max, Math.round((value - range.start.getTime()) / 60000)));
 }
 
 function logFromRange(
@@ -341,9 +363,9 @@ function buildTimelineSegments(attendanceRows: any[], breakRows: any[], range: T
 
 export async function getDailyReportData(date: string, context: ReportsContext) {
   const { userSub, isEmployee, isClient, summaryOnly } = context;
-  const timelineRange = getTimelineWindowForDate(date, BUSINESS_TIME_ZONE);
+  const timelineRange = getTimelineWindowForDate(date, workspaceTimeZone());
   const withAudit = (rows: any[]) => (summaryOnly ? rows : attachTimelineAudit(rows, timelineRange));
-  const autoCheckoutCutoff = getTimelineAutoCheckoutCutoffForDate(date, BUSINESS_TIME_ZONE);
+  const autoCheckoutCutoff = getTimelineAutoCheckoutCutoffForDate(date, workspaceTimeZone());
   const forceCheckedOut = new Date().getTime() >= autoCheckoutCutoff.getTime();
 
   if (isClient) {
@@ -395,8 +417,13 @@ export async function getDailyReportData(date: string, context: ReportsContext) 
       screenshotsByEmployee.set(screenshot.employee_id, records);
     }
 
+    // Each client sees the assigned person's resolved shift (or half of it) for this date.
+    const clientWindows = new Map<string, Awaited<ReturnType<typeof clientShiftWindows>>>();
+    await Promise.all((assignedEmployees || []).map(async (row: any) => {
+      clientWindows.set(String(row.id), await clientShiftWindows(String(row.id), date, row.assignment_shift_type || 'full_time'));
+    }));
     for (const row of assignedEmployees || []) {
-      const shiftWindows = getShiftWindowsForDate(date, row.assignment_shift_type || 'full_time');
+      const shiftWindows = clientWindows.get(String(row.id)) || [];
       const lastActivity = row.last_activity ? new Date(row.last_activity) : null;
       const now = new Date();
       const lastActivityIsInShift = Boolean(lastActivity && isTimestampWithinShiftWindows(lastActivity, shiftWindows));
@@ -570,7 +597,7 @@ async function getWorkInsightReport(period: 'weekly' | 'monthly', isEmployee: bo
         COALESCE(SUM(
           GREATEST(
             0,
-            FLOOR(EXTRACT(EPOCH FROM (LEAST(COALESCE(check_out, NOW()), NOW(), ${AUTO_CHECKOUT_SQL}) - check_in)) / 60)::int
+            FLOOR(EXTRACT(EPOCH FROM (LEAST(COALESCE(check_out, NOW()), NOW(), ${autoCheckoutSql()}) - check_in)) / 60)::int
             - break_minutes
           )
         ), 0) * 60 AS total_seconds
@@ -613,7 +640,7 @@ async function getWorkInsightReport(period: 'weekly' | 'monthly', isEmployee: bo
         COALESCE(SUM(
           GREATEST(
             0,
-            FLOOR(EXTRACT(EPOCH FROM (LEAST(COALESCE(a.check_out, NOW()), NOW(), ${AUTO_CHECKOUT_SQL}) - a.check_in)) / 60)::int
+            FLOOR(EXTRACT(EPOCH FROM (LEAST(COALESCE(a.check_out, NOW()), NOW(), ${autoCheckoutSql()}) - a.check_in)) / 60)::int
             - COALESCE(b.break_minutes, 0)
           )
         ), 0) AS work_minutes
@@ -722,7 +749,7 @@ async function getWorkInsightReport(period: 'weekly' | 'monthly', isEmployee: bo
         COALESCE(SUM(
           GREATEST(
             0,
-            FLOOR(EXTRACT(EPOCH FROM (LEAST(COALESCE(a.check_out, NOW()), NOW(), ${AUTO_CHECKOUT_SQL}) - a.check_in)) / 60)::int
+            FLOOR(EXTRACT(EPOCH FROM (LEAST(COALESCE(a.check_out, NOW()), NOW(), ${autoCheckoutSql()}) - a.check_in)) / 60)::int
             - COALESCE(b.break_minutes, 0)
           )
         ), 0) * 60 AS total_seconds
@@ -793,7 +820,7 @@ async function getWorkInsightReport(period: 'weekly' | 'monthly', isEmployee: bo
 }
 
 export async function GET(req: NextRequest) {
-  const user = requireAuth(req);
+  const user = await requireAuth(req);
   if ('status' in user) return user;
 
   const { searchParams } = new URL(req.url);
@@ -807,7 +834,7 @@ export async function GET(req: NextRequest) {
   const isEmployee = isSelfScopedRole(role);
   const isClient = role === 'client';
   const canViewAll = canViewReports(role);
-  const date = requestedDate || getWindowDateInTimeZone(new Date(), 16, BUSINESS_TIME_ZONE);
+  const date = requestedDate || currentShiftDate();
 
   try {
     if (!isEmployee && !isClient && !canViewAll) {

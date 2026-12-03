@@ -1,7 +1,14 @@
 import { randomUUID } from 'crypto';
 import { getExistingColumns, queryRows, withTransaction } from '@/lib/db';
+import { loadHeldIds, loadRetention } from '@/lib/compliance';
+import { deleteR2Objects, getR2KeyFromUrl } from '@/lib/r2';
 
+// Default, and the value before migrations/20261212_insights.sql: after it the
+// workspace's insights_settings.retention_screenshots_days is used, and people
+// on an active legal hold are skipped.
 export const SCREENSHOT_RETENTION_DAYS = 14;
+// One workspace today; Phase 7 passes each workspace's id (same value as lib/workforce-jobs.ts).
+const DEFAULT_WORKSPACE_ID = '00000000-0000-0000-0000-000000000001';
 export const DEFAULT_RETENTION_BATCH_SIZE = 5000;
 export const DEFAULT_RETENTION_TIME_BUDGET_MS = 25000;
 const JOB_ID = 'screenshot-retention';
@@ -13,10 +20,14 @@ export type ScreenshotRetentionResult = {
   cutoff: string;
   batchesProcessed: number;
   rowsExpired: number;
+  /** Stored files (R2) deleted before their links were cleared. */
+  filesDeleted?: number;
   eligibleRowsRemaining: boolean;
   durationMs: number;
   lockAcquired: boolean;
   batchSize: number;
+  retentionDays: number;
+  heldPeople: number;
 };
 
 type RetentionOptions = {
@@ -24,6 +35,11 @@ type RetentionOptions = {
   now?: Date;
   batchSize?: number;
   timeBudgetMs?: number;
+  /** Retention in days; default: the workspace's setting (14 before the migration). */
+  days?: number;
+  /** People on legal hold (their screenshots are kept); default: the workspace's active holds. */
+  heldEmployeeIds?: string[];
+  workspaceId?: string;
 };
 
 type ScreenshotStorageColumns = {
@@ -41,11 +57,13 @@ function clampPositiveInt(value: unknown, fallback: number, min: number, max: nu
   return Math.max(min, Math.min(max, Math.floor(parsed)));
 }
 
-export function getScreenshotRetentionCutoff(now = new Date()) {
-  return new Date(now.getTime() - SCREENSHOT_RETENTION_DAYS * 24 * 60 * 60 * 1000);
+export function getScreenshotRetentionCutoff(now = new Date(), days = SCREENSHOT_RETENTION_DAYS) {
+  const d = Number.isFinite(days) && days >= 1 ? Math.floor(days) : SCREENSHOT_RETENTION_DAYS;
+  return new Date(now.getTime() - d * 24 * 60 * 60 * 1000);
 }
 
-export function buildScreenshotRetentionWhere(columns: ScreenshotStorageColumns, paramOffset = 0) {
+/** `heldParam` (e.g. '$3') names a uuid[] parameter: people on legal hold, whose screenshots are kept. */
+export function buildScreenshotRetentionWhere(columns: ScreenshotStorageColumns, paramOffset = 0, heldParam?: string) {
   const cutoffParam = `$${paramOffset + 1}`;
   const storageChecks = [...columns.fullUrlColumns, ...columns.thumbnailUrlColumns]
     .concat(columns.objectKeyColumns)
@@ -83,7 +101,8 @@ export function buildScreenshotRetentionWhere(columns: ScreenshotStorageColumns,
     )
     AND NOT (
       ${[...columns.fullUrlColumns, ...columns.thumbnailUrlColumns].map((column) => `COALESCE(s.${column}, '') LIKE '%/evidence/%'`).join(' OR ') || 'FALSE'}
-    )
+    )${heldParam ? `
+    AND NOT (s.employee_id = ANY(${heldParam}::uuid[]))` : ''}
   `;
 }
 
@@ -150,26 +169,48 @@ async function releaseLease(ownerId: string) {
   ).catch(() => undefined);
 }
 
-async function countEligible(cutoff: string, columns: ScreenshotStorageColumns) {
-  const where = buildScreenshotRetentionWhere(columns);
-  const rows = await queryRows(`SELECT COUNT(*)::bigint AS count FROM screenshots s WHERE ${where}`, [cutoff]);
+async function countEligible(cutoff: string, columns: ScreenshotStorageColumns, held: string[] = []) {
+  const where = buildScreenshotRetentionWhere(columns, 0, held.length ? '$2' : undefined);
+  const rows = await queryRows(`SELECT COUNT(*)::bigint AS count FROM screenshots s WHERE ${where}`, held.length ? [cutoff, held] : [cutoff]);
   return Number(rows[0]?.count || 0);
+}
+
+/** Retention days and held people: explicit options win, else the workspace's settings. */
+async function resolvePolicy(options: RetentionOptions) {
+  const workspaceId = options.workspaceId || DEFAULT_WORKSPACE_ID;
+  const days = options.days ?? (await loadRetention(workspaceId)).settings.screenshotsDays;
+  const held = options.heldEmployeeIds ?? await loadHeldIds(workspaceId);
+  return { days, held };
+}
+
+/**
+ * Read-only: how many screenshots would lose their stored image now. No lease
+ * and no writes (Privacy & compliance → Preview clean-up).
+ */
+export async function previewScreenshotRetention(options: Pick<RetentionOptions, 'now' | 'days' | 'heldEmployeeIds' | 'workspaceId'> = {}) {
+  const { days, held } = await resolvePolicy(options);
+  const cutoff = getScreenshotRetentionCutoff(options.now, days).toISOString();
+  const columns = await getStorageColumns();
+  return { cutoff, retentionDays: days, eligible: await countEligible(cutoff, columns, held) };
 }
 
 export async function runScreenshotRetention(options: RetentionOptions = {}): Promise<ScreenshotRetentionResult> {
   const startedAt = Date.now();
-  const cutoff = getScreenshotRetentionCutoff(options.now).toISOString();
+  const { days: retentionDays, held } = await resolvePolicy(options);
+  const heldPeople = held.length;
+  const cutoff = getScreenshotRetentionCutoff(options.now, retentionDays).toISOString();
   const batchSize = clampPositiveInt(options.batchSize ?? process.env.SCREENSHOT_RETENTION_BATCH_SIZE, DEFAULT_RETENTION_BATCH_SIZE, 1, 10000);
   const timeBudgetMs = clampPositiveInt(options.timeBudgetMs ?? process.env.SCREENSHOT_RETENTION_TIME_BUDGET_MS, DEFAULT_RETENTION_TIME_BUDGET_MS, 1000, 28000);
   const dryRun = Boolean(options.dryRun);
   const columns = await getStorageColumns();
   const ownerId = randomUUID();
 
-  console.info('[screenshot-retention] start', { cutoff, dryRun, batchSize, timeBudgetMs });
+  console.info('[screenshot-retention] start', { cutoff, retentionDays, heldPeople, dryRun, batchSize, timeBudgetMs });
 
   const lockAcquired = await acquireLease(ownerId);
     let batchesProcessed = 0;
     let rowsExpired = 0;
+    let filesDeleted = 0;
 
     if (!lockAcquired) {
       console.info('[screenshot-retention] lock not acquired', { cutoff, dryRun });
@@ -183,12 +224,14 @@ export async function runScreenshotRetention(options: RetentionOptions = {}): Pr
         durationMs: Date.now() - startedAt,
         lockAcquired: false,
         batchSize,
+        retentionDays,
+        heldPeople,
       };
     }
 
     try {
     if (dryRun) {
-      rowsExpired = await countEligible(cutoff, columns);
+      rowsExpired = await countEligible(cutoff, columns, held);
       return {
         success: true,
         dryRun,
@@ -199,6 +242,8 @@ export async function runScreenshotRetention(options: RetentionOptions = {}): Pr
         durationMs: Date.now() - startedAt,
         lockAcquired,
         batchSize,
+        retentionDays,
+        heldPeople,
       };
     }
 
@@ -208,45 +253,60 @@ export async function runScreenshotRetention(options: RetentionOptions = {}): Pr
       ...columns.objectKeyColumns.map((column) => `${column} = NULL`),
       ...(columns.expirationColumn ? [`${columns.expirationColumn} = NOW()`] : []),
     ].join(', ');
-    const where = buildScreenshotRetentionWhere(columns);
+    const where = buildScreenshotRetentionWhere(columns, 0, held.length ? '$3' : undefined);
 
+    const refColumns = [...columns.fullUrlColumns, ...columns.thumbnailUrlColumns, ...columns.objectKeyColumns];
+    let lastBatchFull = false;
     while (Date.now() - startedAt < timeBudgetMs - 1500) {
+      // Lock a batch, delete its stored files (regular and thumbnail keys only,
+      // never evidence/), then clear the links. A storage error rolls the batch
+      // back, so no link is cleared while its file still exists.
       const updated = await withTransaction(async (client) => {
+        const candidates = await client.query(
+          `SELECT s.id, ${refColumns.map((c) => `s.${c}`).join(', ')}
+           FROM screenshots s
+           WHERE ${where}
+           ORDER BY s.captured_at ASC, s.id ASC
+           LIMIT $2
+           FOR UPDATE SKIP LOCKED`,
+          held.length ? [cutoff, batchSize, held] : [cutoff, batchSize],
+        );
+        if (!candidates.rows.length) return 0;
+        const keys = new Set<string>();
+        for (const row of candidates.rows) {
+          for (const c of [...columns.fullUrlColumns, ...columns.thumbnailUrlColumns]) {
+            const key = getR2KeyFromUrl(row[c]);
+            if (key) keys.add(key);
+          }
+          for (const c of columns.objectKeyColumns) if (typeof row[c] === 'string') keys.add(row[c]);
+        }
+        const deletable = [...keys].filter((k) => k.startsWith('screenshots/regular/') || k.startsWith('screenshots/thumbnails/'));
+        if (deletable.length) filesDeleted += await deleteR2Objects(deletable);
         const result = await client.query(
-          `WITH candidate AS (
-             SELECT s.id
-             FROM screenshots s
-             WHERE ${where}
-             ORDER BY s.captured_at ASC, s.id ASC
-             LIMIT $2
-             FOR UPDATE SKIP LOCKED
-           )
-           UPDATE screenshots s
-           SET ${assignments}
-           FROM candidate
-           WHERE s.id = candidate.id
-           RETURNING s.id`,
-          [cutoff, batchSize],
+          `UPDATE screenshots SET ${assignments} WHERE id = ANY($1::uuid[]) RETURNING id`,
+          [candidates.rows.map((r: any) => r.id)],
         );
         return result.rowCount || 0;
       });
 
+      lastBatchFull = updated >= batchSize;
       if (!updated) break;
       batchesProcessed += 1;
       rowsExpired += updated;
       const renewed = await renewLease(ownerId);
       if (!renewed) throw new Error('Retention lease lost');
-      console.info('[screenshot-retention] batch expired', { batch: batchesProcessed, rowsExpired });
-      if (updated < batchSize) break;
+      console.info('[screenshot-retention] batch expired', { batch: batchesProcessed, rowsExpired, filesDeleted });
+      if (!lastBatchFull) break;
     }
 
-    const remaining = await countEligible(cutoff, columns);
+    // No full-table count here (it takes seconds on millions of rows): a full last batch means more may be left.
     console.info('[screenshot-retention] complete', {
       cutoff,
       batchesProcessed,
       rowsExpired,
+      filesDeleted,
       durationMs: Date.now() - startedAt,
-      eligibleRowsRemaining: remaining > 0,
+      eligibleRowsRemaining: lastBatchFull,
     });
 
     return {
@@ -255,10 +315,13 @@ export async function runScreenshotRetention(options: RetentionOptions = {}): Pr
       cutoff,
       batchesProcessed,
       rowsExpired,
-      eligibleRowsRemaining: remaining > 0,
+      filesDeleted,
+      eligibleRowsRemaining: lastBatchFull,
       durationMs: Date.now() - startedAt,
       lockAcquired,
       batchSize,
+      retentionDays,
+      heldPeople,
     };
     } catch (error: any) {
       console.error('[screenshot-retention] failed', { category: error?.code || error?.name || 'unknown', message: error?.message || String(error) });

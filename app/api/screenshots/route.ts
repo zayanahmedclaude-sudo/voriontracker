@@ -2,11 +2,9 @@
 import { NextRequest } from 'next/server';
 import { getExistingColumns, queryRows, sql } from '@/lib/db';
 import { cachedOk, requireAuth, ok, err } from '@/lib/api';
-import { emitSocketEvent } from '@/lib/socket';
-import { deleteR2Objects, getR2KeyFromUrl } from '@/lib/r2';
 import { canDeleteRecords, canMonitorAll, normalizeRole } from '@/lib/roles';
 import {
-  BUSINESS_TIME_ZONE,
+  workspaceTimeZone,
   getBusinessShiftDatesForUtcRange,
   getLocalDateInTimeZone,
   getShiftDateInTimeZone,
@@ -17,6 +15,9 @@ import {
   zonedDateTimeToUtc,
 } from '@/lib/shifts';
 import { ensureMonitoringSchema } from '@/lib/schema';
+import { deleteScreenshotById } from '@/lib/screenshot-delete';
+import { clientShiftWindows } from '@/lib/workforce';
+import { tenantRoute } from '@/lib/tenant-context';
 
 function getScreenshotUrlExpression(columns: Set<string>, tableAlias = 's') {
   if (columns.has('file_url') && columns.has('thumbnail_url')) return `COALESCE(${tableAlias}.file_url, ${tableAlias}.thumbnail_url)`;
@@ -47,16 +48,16 @@ function normalizeTimeInput(value: string | null) {
   return /^\d{2}:\d{2}$/.test(normalized) ? `${normalized}:00` : '';
 }
 
-export async function POST(req: NextRequest) {
-  const user = requireAuth(req);
+export const POST = tenantRoute(async function POST(req: NextRequest) {
+  const user = await requireAuth(req);
   if ('status' in user) return user;
 
   return err('Legacy screenshot uploads are disabled. Upload image bytes directly to R2, then POST metadata to /api/agent/screenshots/commit.', 410);
-}
+});
 
-export async function GET(req: NextRequest) {
+export const GET = tenantRoute(async function GET(req: NextRequest) {
   if (!process.env.DATABASE_URL) return err('Server misconfigured: DATABASE_URL not set', 500);
-  const user = requireAuth(req);
+  const user = await requireAuth(req);
   if ('status' in user) return user;
   const role = normalizeRole(user.role);
   const { sub } = user;
@@ -77,8 +78,8 @@ export async function GET(req: NextRequest) {
     const beforeDate = before ? new Date(before) : null;
     if (beforeDate && Number.isNaN(beforeDate.getTime())) return err('Invalid pagination cursor', 400);
     const beforeIso = beforeDate?.toISOString() || '9999-12-31T23:59:59.999Z';
-    const requestedTimeZone = searchParams.get('tz') || BUSINESS_TIME_ZONE;
-    const timeZone = isValidTimeZone(requestedTimeZone) ? requestedTimeZone : BUSINESS_TIME_ZONE;
+    const requestedTimeZone = searchParams.get('tz') || workspaceTimeZone();
+    const timeZone = isValidTimeZone(requestedTimeZone) ? requestedTimeZone : workspaceTimeZone();
     const filterTimeZone = timeZone;
     const normalizedDateFrom = requestedDate || dateFrom || '';
     const normalizedDateTo = requestedDate || dateTo || '';
@@ -93,7 +94,7 @@ export async function GET(req: NextRequest) {
     const requestedSingleDate = requestedDate || '';
     const hasExplicitDateFilter = Boolean(requestedSingleDate || normalizedDateFrom || normalizedDateTo);
     const defaultDate = role === 'client'
-      ? getShiftDateInTimeZone(new Date(), BUSINESS_TIME_ZONE)
+      ? getShiftDateInTimeZone(new Date(), workspaceTimeZone())
       : getLocalDateInTimeZone(new Date(), filterTimeZone);
     const effectiveDateFrom = normalizedDateFrom || (!hasExplicitDateFilter ? defaultDate : '');
     const effectiveDateTo = normalizedDateTo || (!hasExplicitDateFilter ? defaultDate : (effectiveDateFrom && timeFrom ? effectiveDateFrom : ''));
@@ -106,7 +107,7 @@ export async function GET(req: NextRequest) {
     if (effectiveStartIso && effectiveEndIso && effectiveStartIso >= effectiveEndIso) return err('Start time must be before end time', 400);
     const clientDates = effectiveStartIso && effectiveEndIso
       ? getBusinessShiftDatesForUtcRange(new Date(effectiveStartIso), new Date(effectiveEndIso))
-      : [getShiftDateInTimeZone(new Date(), BUSINESS_TIME_ZONE)];
+      : [getShiftDateInTimeZone(new Date(), workspaceTimeZone())];
     const activeAppLike = activeAppQuery ? `%${activeAppQuery.replace(/[%_]/g, '\\$&')}%` : '';
     const availableColumns = await getExistingColumns('screenshots', ['file_url', 'thumbnail_url', 'storage_expired_at']);
     const screenshotUrlExpression = getScreenshotUrlExpression(availableColumns);
@@ -164,12 +165,22 @@ export async function GET(req: NextRequest) {
         return cachedOk([], 300);
       }
 
+      // Each assignment covers the person's resolved shift (or half of it) on each date.
+      // A day off yields an empty window, so nothing from that day is visible.
+      const windowsFor = new Map<string, Array<{ start: Date; end: Date }>>();
+      await Promise.all(assignedRows.flatMap((assigned: any) => clientDates.map(async (clientDate) => {
+        const w = await clientShiftWindows(String(assigned.id), clientDate, assigned.assignment_shift_type || 'full_time');
+        const epoch = new Date(0);
+        windowsFor.set(`${assigned.id}|${clientDate}`, w.length ? w : [{ start: epoch, end: epoch }]);
+      })));
       const values: any[] = [];
       const valueRows = assignedRows.flatMap((assigned: any) => {
-        const shiftType = assigned.assignment_shift_type || 'full_time';
         return clientDates.map((clientDate) => {
-          const shiftRange = getShiftRangeForDate(clientDate, shiftType);
-          const shiftWindows = getShiftWindowsForDate(clientDate, shiftType);
+          const shiftWindows = windowsFor.get(`${assigned.id}|${clientDate}`)!;
+          const shiftRange = {
+            startIso: new Date(Math.min(...shiftWindows.map((x) => x.start.getTime()))).toISOString(),
+            endIso: new Date(Math.max(...shiftWindows.map((x) => x.end.getTime()))).toISOString(),
+          };
           const firstWindow = shiftWindows[0];
           const secondWindow = shiftWindows[1] || firstWindow;
           const hasSecondWindow = shiftWindows.length > 1;
@@ -264,11 +275,11 @@ export async function GET(req: NextRequest) {
     console.error('GET /api/screenshots error', e);
     return err(e?.message || 'Internal server error', 500);
   }
-}
+});
 
-export async function DELETE(req: NextRequest) {
+export const DELETE = tenantRoute(async function DELETE(req: NextRequest) {
   if (!process.env.DATABASE_URL) return err('Server misconfigured: DATABASE_URL not set', 500);
-  const authUser = requireAuth(req);
+  const authUser = await requireAuth(req);
   if ('status' in authUser) return authUser;
   if (!canDeleteRecords(normalizeRole(authUser.role))) return err('Forbidden', 403);
 
@@ -284,32 +295,11 @@ export async function DELETE(req: NextRequest) {
   if (!id) return err('Missing screenshot id', 400);
 
   try {
-    const availableColumns = await getExistingColumns('screenshots', ['file_url', 'thumbnail_url']);
-    const screenshotUrlExpression = getScreenshotUrlExpression(availableColumns);
-    const thumbnailSelectExpression = availableColumns.has('thumbnail_url') ? 'thumbnail_url' : 'NULL AS thumbnail_url';
-    const rows = await queryRows(
-      `SELECT id, employee_id, ${screenshotUrlExpression} AS r2_url, ${thumbnailSelectExpression} FROM screenshots WHERE id = $1 LIMIT 1`,
-      [id],
-    );
-    const rec = rows?.[0];
-    if (!rec) return err('Screenshot not found', 404);
-
-    try {
-      const r2Url: string = rec.r2_url || '';
-      const thumbnailUrl: string = rec.thumbnail_url || '';
-      const keys = [r2Url, thumbnailUrl].map(getR2KeyFromUrl).filter(Boolean);
-      if (keys.length) await deleteR2Objects([...new Set(keys)]);
-    } catch (e:any) {
-      console.warn('Error removing screenshot from storage:', e?.message || e);
-    }
-
-    await sql`DELETE FROM screenshots WHERE id = ${id}`;
-
-    try { await emitSocketEvent('screenshot-deleted', { id, employee_id: rec.employee_id }, { toAdmins: true }); } catch {}
-
+    const deleted = await deleteScreenshotById(String(id));
+    if (!deleted) return err('Screenshot not found', 404);
     return ok({ ok: true });
   } catch (e:any) {
     console.error('DELETE /api/screenshots error:', e?.message || e);
     return err('Failed to delete screenshot', 500);
   }
-}
+});

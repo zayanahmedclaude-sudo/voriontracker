@@ -3,16 +3,17 @@ import { NextRequest } from 'next/server';
 import { sql } from '@/lib/db';
 import { requireAuth, ok, err } from '@/lib/api';
 import { canMonitorAll, normalizeRole } from '@/lib/roles';
+import { tenantRoute } from '@/lib/tenant-context';
 
-export async function POST(req: NextRequest) {
-  const user = requireAuth(req);
+export const POST = tenantRoute(async function POST(req: NextRequest) {
+  const user = await requireAuth(req);
   if ('status' in user) return user;
 
   return err('Legacy recording uploads are disabled. Upload video bytes directly to R2, then POST metadata to the recording-specific commit endpoint.', 410);
-}
+});
 
-export async function GET(req: NextRequest) {
-  const user = requireAuth(req);
+export const GET = tenantRoute(async function GET(req: NextRequest) {
+  const user = await requireAuth(req);
   if ('status' in user) return user;
   const role = normalizeRole(user.role);
 
@@ -52,4 +53,4 @@ export async function GET(req: NextRequest) {
   }
 
   return ok(rows);
-}
+});

@@ -1,4 +1,4 @@
-import { addDays, getLocalDateInTimeZone, zonedDateTimeToUtc, BUSINESS_TIME_ZONE } from './shifts';
+import { addDays, getLocalDateInTimeZone, zonedDateTimeToUtc, workspaceTimeZone } from './shifts';
 
 export type ScheduleDay = { day: number; start: string; end: string; off: boolean };
 export type TimelinePreferences = { threshold: number; offlineMinutes: number; missedMinutes: number; channel: 'in-app' | 'both' | 'email'; offlineAlerts: boolean; missedAlerts: boolean; weeklyEmail: boolean; dark: boolean; views: Array<{ name: string; query: string; status: string; team?: boolean; sort?: string }> };
@@ -21,11 +21,11 @@ export function validateSchedule(value: any): ScheduleDay[] {
 export function scheduledWindow(schedule: ScheduleDay[], date: string) {
   const day = schedule.find(d => d.day === new Date(`${date}T12:00:00Z`).getUTCDay());
   if (!day || day.off) return null;
-  return { start: zonedDateTimeToUtc(date, `${day.start}:00`, BUSINESS_TIME_ZONE), end: zonedDateTimeToUtc(day.end <= day.start ? addDays(date, 1) : date, `${day.end}:00`, BUSINESS_TIME_ZONE) };
+  return { start: zonedDateTimeToUtc(date, `${day.start}:00`, workspaceTimeZone()), end: zonedDateTimeToUtc(day.end <= day.start ? addDays(date, 1) : date, `${day.end}:00`, workspaceTimeZone()) };
 }
 export function earlyAttempt(schedule: ScheduleDay[], checkIn: string, now = new Date()) {
   const arrival=new Date(checkIn);
-  const date = getLocalDateInTimeZone(arrival, BUSINESS_TIME_ZONE);
+  const date = getLocalDateInTimeZone(arrival, workspaceTimeZone());
   const candidates=[scheduledWindow(schedule,date),scheduledWindow(schedule,addDays(date,-1))].filter((v):v is NonNullable<typeof v>=>!!v);
   const window=candidates.find(w=>arrival>=w.start&&arrival<w.end) || candidates.find(w=>arrival<w.start&&w.start.getTime()-arrival.getTime()<=4*3600000);
   const remainingMinutes = window ? Math.max(0, Math.ceil((window.end.getTime() - now.getTime()) / 60000)) : 0;

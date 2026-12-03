@@ -1,5 +1,7 @@
 import { sql } from './db';
+import { currentWorkspaceId } from './tenant-context';
 import { emitSocketEvent } from './socket';
+import { announceIncidentIfNew, isRuleEnabled } from './alert-rules';
 
 // Alerts raised when a running agent stops producing screenshots or reports
 // data that suggests tampering. Surfaced on Dashboard > Device alerts.
@@ -78,6 +80,10 @@ export async function raiseCaptureHealthAlert(input: {
     INSERT INTO security_events (employee_id, computer_name, type, target, action, details)
     VALUES (${input.employeeId}, ${input.hostname || null}, ${input.type}, ${input.hostname || input.deviceId}, 'alerted_admins', ${JSON.stringify(metadata)}::jsonb)
   `.catch((error: any) => console.warn('security_events insert skipped:', error?.message || error));
+  // Incidents → Alert rules: the alert is recorded above either way; a rule
+  // that is off only stops admins being told.
+  if (!(await isRuleEnabled(input.type))) return true;
+  announceIncidentIfNew({ eventType: input.type, employeeId: input.employeeId, employeeName: input.employeeName, computerName: input.hostname || null });
   await emitSocketEvent('security-event', {
     id: inserted[0].id,
     employeeId: input.employeeId,
@@ -100,6 +106,7 @@ const SILENCE_CHECK_THROTTLE_MS = 2 * 60_000;
 const SYNC_GRACE_MS = 15 * 60_000;
 // Uploads committed this recently mean the backlog is draining.
 const UPLOAD_PROGRESS_WINDOW_MS = 3 * 60_000;
+// Keyed by `${workspaceId}:${employeeId}` so workspaces never share throttles.
 const lastSilenceCheck = new Map<string, number>();
 
 // Called from the heartbeat: the server, not the agent, decides whether a
@@ -117,8 +124,9 @@ export async function checkScreenshotSilence(input: {
   // Capture is intentionally paused while Windows is locked or asleep.
   if (input.agentReport?.screenLocked === true) return;
   const now = Date.now();
-  if (now - (lastSilenceCheck.get(input.employeeId) || 0) < SILENCE_CHECK_THROTTLE_MS) return;
-  lastSilenceCheck.set(input.employeeId, now);
+  const throttleKey = `${currentWorkspaceId()}:${input.employeeId}`;
+  if (now - (lastSilenceCheck.get(throttleKey) || 0) < SILENCE_CHECK_THROTTLE_MS) return;
+  lastSilenceCheck.set(throttleKey, now);
   const [row] = await sql`
     SELECT a.check_in,
       (SELECT MAX(s.captured_at) FROM screenshots s

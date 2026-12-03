@@ -3,9 +3,10 @@ import { cachedOk, requireAuth, ok, err } from '@/lib/api';
 import { createBlockedWebsite, deleteBlockedWebsite, listBlockedWebsites, updateBlockedWebsite } from '@/lib/security';
 import { canManageSecurity, canViewSecurity, normalizeRole } from '@/lib/roles';
 import { notifyPolicyChanged } from '@/lib/policy-notify';
+import { tenantRoute } from '@/lib/tenant-context';
 
-export async function GET(req: NextRequest) {
-  const user = requireAuth(req);
+export const GET = tenantRoute(async function GET(req: NextRequest) {
+  const user = await requireAuth(req);
   if ('status' in user) return user;
   if (req.headers.get('x-vorion-agent-id')) return err('agent_policy_endpoint_retired', 426);
 
@@ -18,10 +19,10 @@ export async function GET(req: NextRequest) {
     console.error('GET /api/blocked/websites error:', e?.message || e);
     return err('Internal server error', 500);
   }
-}
+});
 
-export async function POST(req: NextRequest) {
-  const user = requireAuth(req);
+export const POST = tenantRoute(async function POST(req: NextRequest) {
+  const user = await requireAuth(req);
   if ('status' in user) return user;
   if (!canManageSecurity(normalizeRole(user.role))) return err('Forbidden', 403);
 
@@ -42,10 +43,10 @@ export async function POST(req: NextRequest) {
     if (e?.code === '23505') return err('This website is already blocked for the selected scope', 409);
     return err(e?.message || 'Internal server error', 500);
   }
-}
+});
 
-export async function PUT(req: NextRequest) {
-  const user = requireAuth(req);
+export const PUT = tenantRoute(async function PUT(req: NextRequest) {
+  const user = await requireAuth(req);
   if ('status' in user) return user;
   if (!canManageSecurity(normalizeRole(user.role))) return err('Forbidden', 403);
 
@@ -67,10 +68,10 @@ export async function PUT(req: NextRequest) {
     if (e?.code === '23505') return err('This website is already blocked for the selected scope', 409);
     return err(e?.message || 'Internal server error', 500);
   }
-}
+});
 
-export async function DELETE(req: NextRequest) {
-  const user = requireAuth(req);
+export const DELETE = tenantRoute(async function DELETE(req: NextRequest) {
+  const user = await requireAuth(req);
   if ('status' in user) return user;
   if (!canManageSecurity(normalizeRole(user.role))) return err('Forbidden', 403);
 
@@ -86,4 +87,4 @@ export async function DELETE(req: NextRequest) {
     console.error('DELETE /api/blocked/websites error:', e?.message || e);
     return err(e?.message || 'Internal server error', 500);
   }
-}
+});

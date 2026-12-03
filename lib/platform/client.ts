@@ -1,0 +1,36 @@
+'use client';
+
+// Browser helper for the platform console. The staff session is an HttpOnly
+// cookie, so there is no token to pass; a 401 sends the person to sign-in.
+
+export class PlatformError extends Error {
+  constructor(message: string, public status: number) { super(message); }
+}
+
+export async function pfetch<T = any>(path: string, init: RequestInit & { json?: unknown } = {}): Promise<T> {
+  const { json, headers, ...rest } = init;
+  const res = await fetch(path, {
+    credentials: 'same-origin',
+    cache: 'no-store',
+    ...rest,
+    headers: { ...(json !== undefined ? { 'Content-Type': 'application/json' } : {}), ...(headers || {}) },
+    body: json !== undefined ? JSON.stringify(json) : rest.body,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    if (res.status === 401 && typeof window !== 'undefined' && !window.location.pathname.startsWith('/platform/login')) {
+      const next = encodeURIComponent(window.location.pathname + window.location.search);
+      window.location.replace(`/platform/login?next=${next}`);
+    }
+    throw new PlatformError(data?.error || 'Request failed', res.status);
+  }
+  return data as T;
+}
+
+export type StaffMe = {
+  id: string; email: string; name: string; roleKey: string; roleName: string;
+  permissions: Array<'view_tenants' | 'support_sessions' | 'feature_flags' | 'billing' | 'platform_health' | 'manage_staff'>;
+};
+
+export const fmtWhen = (v?: string | null) =>
+  v ? new Date(v).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';

@@ -2,6 +2,7 @@ import { NextRequest } from 'next/server';
 import { cachedOk, err, requireAuth } from '@/lib/api';
 import { getExistingColumns, queryRows } from '@/lib/db';
 import { canMonitorAll, normalizeRole } from '@/lib/roles';
+import { tenantRoute } from '@/lib/tenant-context';
 
 function getScreenshotUrlExpression(columns: Set<string>, tableAlias = 's') {
   if (columns.has('file_url') && columns.has('thumbnail_url')) return `COALESCE(${tableAlias}.file_url, ${tableAlias}.thumbnail_url)`;
@@ -9,9 +10,9 @@ function getScreenshotUrlExpression(columns: Set<string>, tableAlias = 's') {
   throw new Error('screenshots table is missing its R2 URL column');
 }
 
-export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+export const GET = tenantRoute(async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   if (!process.env.DATABASE_URL) return err('Server misconfigured: DATABASE_URL not set', 500);
-  const user = requireAuth(req);
+  const user = await requireAuth(req);
   if ('status' in user) return user;
 
   const { id: rawId } = await params;
@@ -56,4 +57,4 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     return err('Screenshot expired after the 14-day retention period', 410);
   }
   return cachedOk({ id: screenshot.id, file_url: screenshot.file_url, storageExpired: false }, 300);
-}
+});

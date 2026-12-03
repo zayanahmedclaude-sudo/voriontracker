@@ -1,4 +1,20 @@
 import { AccessToken, RoomServiceClient } from 'livekit-server-sdk';
+import { DEFAULT_WORKSPACE_ID, tokenWorkspace, type TokenPayload } from './auth';
+
+// Workspace an employee belongs to, for live-view authorization.
+// Phase 7.1: read profiles.workspace_id (via tenant context) instead of
+// assuming the single default workspace.
+export function liveEmployeeWorkspace(_employeeId: string): string {
+  return DEFAULT_WORKSPACE_ID;
+}
+
+// True when the requester's session token is in the same workspace as the
+// employee whose live room is being requested. Always true while there is one
+// workspace; the routes answer 404 when it is false so ids don't leak.
+// Phase 7.1: also fold the workspace into getLiveKitRoomName.
+export function canAccessEmployeeLive(requester: Pick<TokenPayload, 'ws'>, employeeId: string): boolean {
+  return tokenWorkspace(requester) === liveEmployeeWorkspace(employeeId);
+}
 
 const LIVEKIT_TOKEN_TTL = '5m';
 
