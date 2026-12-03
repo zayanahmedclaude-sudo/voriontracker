@@ -1,5 +1,5 @@
 import { createHmac } from 'crypto';
-import { sql } from './db';
+import { sql, wsId } from './db';
 
 type ErpAttendanceEvent =
   | 'attendance.check_in'
@@ -52,7 +52,7 @@ export async function sendAttendanceWebhook(input: SendAttendanceWebhookInput) {
       FROM attendance a
       LEFT JOIN public.profiles p ON p.id = a.employee_id
       LEFT JOIN employee_status es ON es.employee_id = a.employee_id
-      WHERE a.id = ${input.attendanceId}
+      WHERE a.id = ${input.attendanceId} AND a.workspace_id = ${wsId()}
       LIMIT 1
     `;
 
@@ -64,7 +64,7 @@ export async function sendAttendanceWebhook(input: SendAttendanceWebhookInput) {
     const breaks = await sql`
       SELECT id, start_time, end_time, duration_minutes
       FROM breaks
-      WHERE attendance_id = ${input.attendanceId}
+      WHERE attendance_id = ${input.attendanceId} AND workspace_id = ${wsId()}
       ORDER BY start_time ASC
     `;
 

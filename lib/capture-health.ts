@@ -1,5 +1,7 @@
-import { sql } from './db';
+import { sql, wsId } from './db';
+import { currentWorkspaceId } from './tenant-context';
 import { emitSocketEvent } from './socket';
+import { announceIncidentIfNew, isRuleEnabled } from './alert-rules';
 
 // Alerts raised when a running agent stops producing screenshots or reports
 // data that suggests tampering. Surfaced on Dashboard > Device alerts.
@@ -59,11 +61,12 @@ export async function raiseCaptureHealthAlert(input: {
   const metadata = { ...input.metadata, employeeId: input.employeeId, employeeName: input.employeeName || null, hostname: input.hostname || null, deviceId: input.deviceId };
 
   const inserted = await sql`
-    INSERT INTO device_alerts (employee_id, device_id, hostname, alert_type, severity, title, description, metadata)
-    SELECT ${input.employeeId}, ${input.deviceId}, ${input.hostname || null}, ${input.type}, ${copy.severity}, ${copy.title}, ${description}, ${JSON.stringify(metadata)}::jsonb
+    INSERT INTO device_alerts (workspace_id, employee_id, device_id, hostname, alert_type, severity, title, description, metadata)
+    SELECT ${wsId()}, ${input.employeeId}, ${input.deviceId}, ${input.hostname || null}, ${input.type}, ${copy.severity}, ${copy.title}, ${description}, ${JSON.stringify(metadata)}::jsonb
     WHERE NOT EXISTS (
       SELECT 1 FROM device_alerts da
       WHERE da.device_id = ${input.deviceId}
+        AND da.workspace_id = ${wsId()}
         AND da.alert_type = ${input.type}
         AND da.resolved_at IS NULL
         AND da.detected_at > NOW() - (${ALERT_DEDUP_MINUTES} * INTERVAL '1 minute')
@@ -75,9 +78,13 @@ export async function raiseCaptureHealthAlert(input: {
   // The Device alerts page reads security_events. An unassigned device has no
   // employee; if the column rejects NULL, keep the device_alerts row and socket event.
   await sql`
-    INSERT INTO security_events (employee_id, computer_name, type, target, action, details)
-    VALUES (${input.employeeId}, ${input.hostname || null}, ${input.type}, ${input.hostname || input.deviceId}, 'alerted_admins', ${JSON.stringify(metadata)}::jsonb)
+    INSERT INTO security_events (workspace_id, employee_id, computer_name, type, target, action, details)
+    VALUES (${wsId()}, ${input.employeeId}, ${input.hostname || null}, ${input.type}, ${input.hostname || input.deviceId}, 'alerted_admins', ${JSON.stringify(metadata)}::jsonb)
   `.catch((error: any) => console.warn('security_events insert skipped:', error?.message || error));
+  // Incidents → Alert rules: the alert is recorded above either way; a rule
+  // that is off only stops admins being told.
+  if (!(await isRuleEnabled(input.type))) return true;
+  announceIncidentIfNew({ eventType: input.type, employeeId: input.employeeId, employeeName: input.employeeName, computerName: input.hostname || null });
   await emitSocketEvent('security-event', {
     id: inserted[0].id,
     employeeId: input.employeeId,
@@ -100,6 +107,7 @@ const SILENCE_CHECK_THROTTLE_MS = 2 * 60_000;
 const SYNC_GRACE_MS = 15 * 60_000;
 // Uploads committed this recently mean the backlog is draining.
 const UPLOAD_PROGRESS_WINDOW_MS = 3 * 60_000;
+// Keyed by `${workspaceId}:${employeeId}` so workspaces never share throttles.
 const lastSilenceCheck = new Map<string, number>();
 
 // Called from the heartbeat: the server, not the agent, decides whether a
@@ -117,14 +125,15 @@ export async function checkScreenshotSilence(input: {
   // Capture is intentionally paused while Windows is locked or asleep.
   if (input.agentReport?.screenLocked === true) return;
   const now = Date.now();
-  if (now - (lastSilenceCheck.get(input.employeeId) || 0) < SILENCE_CHECK_THROTTLE_MS) return;
-  lastSilenceCheck.set(input.employeeId, now);
+  const throttleKey = `${currentWorkspaceId()}:${input.employeeId}`;
+  if (now - (lastSilenceCheck.get(throttleKey) || 0) < SILENCE_CHECK_THROTTLE_MS) return;
+  lastSilenceCheck.set(throttleKey, now);
   const [row] = await sql`
     SELECT a.check_in,
       (SELECT MAX(s.captured_at) FROM screenshots s
-        WHERE s.employee_id = ${input.employeeId} AND s.captured_at > NOW() - INTERVAL '1 day') AS last_shot
+        WHERE s.employee_id = ${input.employeeId} AND s.workspace_id = ${wsId()} AND s.captured_at > NOW() - INTERVAL '1 day') AS last_shot
     FROM attendance a
-    WHERE a.employee_id = ${input.employeeId} AND a.check_out IS NULL
+    WHERE a.employee_id = ${input.employeeId} AND a.workspace_id = ${wsId()} AND a.check_out IS NULL
     ORDER BY a.check_in DESC
     LIMIT 1
   `;

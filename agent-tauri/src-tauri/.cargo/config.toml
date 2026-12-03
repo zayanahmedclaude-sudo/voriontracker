@@ -1,0 +1,16 @@
+# LiveKit's prebuilt WebRTC headers are deeply nested; under the repository
+# path they exceed Windows' 260-character MAX_PATH and fail to extract.
+# Building in a short directory avoids that without changing system settings.
+[build]
+target-dir = "C:/vorion-build/target"
+
+# LiveKit's prebuilt WebRTC is compiled with the static CRT (/MT); the whole
+# binary must match or linking fails. Bonus: no VC++ redistributable needed.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+# Reuse one extracted copy of LiveKit's prebuilt WebRTC (~1 GB unpacked)
+# instead of downloading it again whenever build flags change. If the folder
+# is missing, delete this line and the build downloads it automatically.
+[env]
+LK_CUSTOM_WEBRTC = "C:/vorion-build/webrtc/win-x64-release"

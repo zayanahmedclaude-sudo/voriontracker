@@ -1,10 +1,11 @@
 // app/api/alerts/route.ts
 import { NextRequest, NextResponse } from 'next/server';
-import { getExistingColumns, queryRows, sql } from '@/lib/db';
+import { getExistingColumns, queryRows, sql, wsId } from '@/lib/db';
 import { requireAuth, ok, err, getErrorMessage } from '@/lib/api';
 import { canSendAlerts } from '@/lib/auth';
 import { emitSocketEvent } from '@/lib/socket';
 import { AGENT_TRACKED_ROLES } from '@/lib/roles';
+import { tenantRoute } from '@/lib/tenant-context';
 
 export const dynamic = 'force-dynamic';
 
@@ -110,8 +111,8 @@ function normalizeAlertRow(row: any, columns: Set<string>) {
   };
 }
 
-export async function POST(req: NextRequest) {
-  const user = requireAuth(req);
+export const POST = tenantRoute(async function POST(req: NextRequest) {
+  const user = await requireAuth(req);
   if ('status' in user) return user;
   if (!canSendAlerts(user.role)) return NextResponse.json({ error: 'No permission to send alerts' }, { status: 403 });
 
@@ -123,8 +124,14 @@ export async function POST(req: NextRequest) {
     title,
     description,
     severity = 'medium',
-    metadata = {},
+    metadata: requestedMetadata = {},
   } = body;
+  // The sender is recorded so the employee can reply from the portal or the desktop app.
+  const metadata = {
+    ...(requestedMetadata && typeof requestedMetadata === 'object' && !Array.isArray(requestedMetadata) ? requestedMetadata : {}),
+    from_id: user.sub,
+    from_name: user.name || null,
+  };
 
   // Alerts are always one-to-one. Normalize the requested recipient once and
   // use that value for both persistence and real-time delivery so an empty or
@@ -152,7 +159,7 @@ export async function POST(req: NextRequest) {
   const recipients = await sql`
     SELECT id
     FROM profiles
-    WHERE id = ${employee_id} AND role = ANY(${AGENT_TRACKED_ROLES})
+    WHERE id = ${employee_id} AND workspace_id = ${wsId()} AND role = ANY(${AGENT_TRACKED_ROLES})
     LIMIT 1
   `;
   if (!recipients.length) {
@@ -165,8 +172,8 @@ export async function POST(req: NextRequest) {
   let inserted: any;
 
   if (hasModernSchema) {
-    const insertColumns = ['employee_id', 'alert_type', 'title', 'description'];
-    const insertValues = [employee_id, alert_type, title, description];
+    const insertColumns = ['workspace_id', 'employee_id', 'alert_type', 'title', 'description'];
+    const insertValues = [wsId(), employee_id, alert_type, title, description];
 
     if (columns.has('severity')) {
       insertColumns.push('severity');
@@ -183,12 +190,14 @@ export async function POST(req: NextRequest) {
 
     const placeholders = insertValues.map((_, index) => `$${index + 1}`).join(', ');
     [inserted] = await queryRows(
+      // tenant-sql: scoped (insertColumns starts with workspace_id)
       `INSERT INTO alerts (${insertColumns.join(', ')}) VALUES (${placeholders}) RETURNING id`,
       insertValues,
     );
   } else {
     [inserted] = await sql`
       INSERT INTO alerts (
+        workspace_id,
         from_user_id,
         to_user_id,
         message,
@@ -196,6 +205,7 @@ export async function POST(req: NextRequest) {
         sent_at
       )
       VALUES (
+        ${wsId()},
         ${user.sub},
         ${employee_id},
         ${description},
@@ -223,10 +233,10 @@ export async function POST(req: NextRequest) {
   await emitSocketEvent('new-alert', alertPayload, { toEmployeeId: employee_id });
 
   return ok({ success: true, id: inserted.id, alert: alertPayload }, 201);
-}
+});
 
-export async function GET(req: NextRequest) {
-  const user = requireAuth(req);
+export const GET = tenantRoute(async function GET(req: NextRequest) {
+  const user = await requireAuth(req);
   if ('status' in user) return user;
 
   try {
@@ -243,22 +253,22 @@ export async function GET(req: NextRequest) {
         `
         SELECT ${modernAlertSelect(columns, hasIsReadColumn)}
         FROM alerts
-        WHERE employee_id = $1
+        WHERE employee_id = $1 AND workspace_id = $2
         ORDER BY ${orderByTimestamp}
         LIMIT 20
         `,
-        [user.sub],
+        [user.sub, wsId()],
       );
     } else {
       alerts = await queryRows(
         `
         SELECT id, from_user_id, to_user_id, message, is_read, ${sentAt}, ${createdAt}
         FROM alerts
-        WHERE to_user_id = $1
+        WHERE to_user_id = $1 AND workspace_id = $2
         ORDER BY ${orderByTimestamp}
         LIMIT 20
         `,
-        [user.sub],
+        [user.sub, wsId()],
       );
     }
 
@@ -267,4 +277,4 @@ export async function GET(req: NextRequest) {
     console.error('GET /api/alerts error:', error);
     return err(getErrorMessage(error, 'Failed to load alerts'), 500);
   }
-}
+});

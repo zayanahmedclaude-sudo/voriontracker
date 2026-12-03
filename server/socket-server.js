@@ -5,6 +5,18 @@ const crypto = require('crypto');
 const http = require('http');
 const jwt = require('jsonwebtoken');
 const { Server } = require('socket.io');
+const {
+  normalizeRole,
+  isAdminRole,
+  canRequestStreams,
+  cleanIdentifier,
+  tokenWorkspace,
+  roomsForSocket,
+  adminTargets,
+  employeeTargets,
+  resolveEmitTargets,
+  canDirectReply,
+} = require('./socket-rooms');
 
 // Managed hosts (Railway, Render, Fly, etc.) provide PORT. Keep the explicit
 // local override for development while making the public relay deployable.
@@ -25,24 +37,14 @@ const allowedServerEvents = new Set([
   'employee-activity-updated',
   'employee-logged-out',
   'heartbeat',
+  'live-view-request',
+  'live-view-stop',
   'new-alert',
   'new-screenshot',
   'screenshot-deleted',
   'security-event',
   'policy-updated',
 ]);
-
-function normalizeRole(role) {
-  return String(role || 'unknown').toLowerCase();
-}
-
-function isAdminRole(role) {
-  return ['super_admin', 'superadmin', 'admin', 'qa_manager', 'team_lead', 'qa_lead'].includes(normalizeRole(role));
-}
-
-function canRequestStreams(role) {
-  return ['super_admin', 'superadmin', 'admin', 'qa_manager', 'team_lead', 'qa_lead'].includes(normalizeRole(role));
-}
 
 function verifySocketToken(token) {
   if (!token || !JWT_SECRET) return null;
@@ -59,10 +61,6 @@ function getSocketToken(socket, payload) {
     || socket.handshake.auth?.token
     || socket.handshake.headers?.authorization?.replace(/^Bearer\s+/i, '');
   return typeof candidate === 'string' ? candidate.trim() : '';
-}
-
-function cleanIdentifier(value) {
-  return String(value || '').trim();
 }
 
 function timingSafeMatch(left, right) {
@@ -87,7 +85,7 @@ function rejectSocket(socket, reason) {
 }
 
 function requireRegistered(socket) {
-  return Boolean(socket.data?.authenticated && socket.data?.userId && socket.data?.role);
+  return Boolean(socket.data?.authenticated && socket.data?.userId && socket.data?.role && socket.data?.workspaceId);
 }
 
 function requireEmployeeSocket(socket) {
@@ -96,6 +94,13 @@ function requireEmployeeSocket(socket) {
 
 function requireAdminSocket(socket) {
   return requireRegistered(socket) && canRequestStreams(socket.data.role);
+}
+
+let warnedMissingEmitWorkspace = false;
+function warnMissingEmitWorkspaceOnce() {
+  if (warnedMissingEmitWorkspace) return;
+  warnedMissingEmitWorkspace = true;
+  console.warn('[socket-server] /emit called without workspaceId; using the default workspace. Update the web app to send workspaceId.');
 }
 
 const server = http.createServer((req, res) => {
@@ -120,26 +125,17 @@ const server = http.createServer((req, res) => {
     req.on('data', (chunk) => { body += chunk; });
     req.on('end', () => {
       try {
-        const { event, payload, toEmployeeId, toAdmins, toEmployees } = JSON.parse(body || '{}');
+        const parsed = JSON.parse(body || '{}');
+        const { event, payload } = parsed;
         if (event && allowedServerEvents.has(event)) {
-          const targetEmployeeId = cleanIdentifier(toEmployeeId);
-          // Alerts must never use the generic broadcast path. A missing
-          // recipient is a delivery error, not an instruction to notify every
-          // connected client.
-          if (event === 'new-alert' && !targetEmployeeId) {
-            throw new Error('new-alert requires a target employee');
-          }
-          if (targetEmployeeId) {
-            io.to(`employee:${targetEmployeeId}`).emit(event, payload);
-          }
-          if (toAdmins) {
-            io.to('admins').emit(event, payload);
-          }
-          if (toEmployees) {
-            io.to('employees').emit(event, payload);
-          }
-          if (!targetEmployeeId && !toAdmins && !toEmployees) {
-            io.emit(event, payload);
+          // Rooms are always inside one workspace (missing workspaceId ->
+          // default workspace). There is no global broadcast any more; see
+          // resolveEmitTargets in server/socket-rooms.js.
+          const { rooms, defaulted } = resolveEmitTargets(parsed);
+          if (defaulted) warnMissingEmitWorkspaceOnce();
+          if (rooms.length > 0) {
+            // io.to([...]) delivers once per socket even if it is in several rooms.
+            io.to(rooms).emit(event, payload);
           }
         }
         res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -163,7 +159,33 @@ const io = new Server(server, {
   },
 });
 
+// Keyed by `${workspaceId}:${employeeId}`.
 const employeeSocketMap = new Map();
+
+function employeeSocketKey(socket) {
+  return `${socket.data.workspaceId}:${socket.data.employeeId}`;
+}
+
+// Direct (socket-id addressed) messages are only delivered when the target
+// socket is registered in the sender's workspace. fetchSockets() also sees
+// sockets on other relay instances when the Redis adapter is on.
+async function emitToSocketInWorkspace(sender, targetSocketId, event, payload, options = {}) {
+  const id = cleanIdentifier(targetSocketId);
+  if (!id) return;
+  let targets = [];
+  try {
+    targets = await io.in(id).fetchSockets();
+  } catch (error) {
+    console.warn('[socket-server] direct emit lookup failed:', error.message);
+    return;
+  }
+  const target = targets.find((candidate) => candidate.id === id);
+  if (!target || !canDirectReply(sender.data.workspaceId, target.data, options)) {
+    console.warn('[socket-server] direct emit refused', { event, from: sender.id, to: id });
+    return;
+  }
+  io.to(id).emit(event, payload);
+}
 
 // Optional Redis adapter (REDIS_URL): lets several socket server instances
 // share rooms and broadcasts. Without it the server runs standalone.
@@ -200,6 +222,8 @@ io.on('connection', (socket) => {
     if (!verified) return rejectSocket(socket, 'Unauthorized');
 
     const role = normalizeRole(verified.role);
+    const workspaceId = tokenWorkspace(verified);
+    if (!workspaceId) return rejectSocket(socket, 'Unauthorized');
     const requestedEmployeeId = cleanIdentifier(payload.employeeId || socket.handshake.query.employeeId);
     const userId = cleanIdentifier(verified.sub);
     const employeeId = role === 'employee' ? userId : (requestedEmployeeId || userId);
@@ -214,19 +238,22 @@ io.on('connection', (socket) => {
     socket.data.userId = userId;
     socket.data.employeeId = employeeId || null;
     socket.data.teamId = verified.teamId || null;
+    socket.data.workspaceId = workspaceId;
 
     console.log('[socket-server] register received', {
       employeeId: socket.data.employeeId,
       role: socket.data.role,
+      workspaceId,
       socketId: socket.id,
     });
 
-    if (isAdminRole(socket.data.role)) {
-      socket.join('admins');
-    }
+    // Workspace rooms, plus the legacy global rooms for the default workspace
+    // during the Phase 7.0 transition (see server/socket-rooms.js).
+    const rooms = roomsForSocket({ ws: workspaceId, role: socket.data.role, employeeId: socket.data.employeeId });
+    if (rooms.length > 0) socket.join(rooms);
 
     if (socket.data.role === 'employee' && socket.data.employeeId) {
-      const existingSocketId = employeeSocketMap.get(socket.data.employeeId);
+      const existingSocketId = employeeSocketMap.get(employeeSocketKey(socket));
       if (existingSocketId && existingSocketId !== socket.id) {
         const oldSocket = io.sockets.sockets.get(existingSocketId);
         if (oldSocket) {
@@ -234,10 +261,8 @@ io.on('connection', (socket) => {
           oldSocket.disconnect(true);
         }
       }
-      employeeSocketMap.set(socket.data.employeeId, socket.id);
-      socket.join(`employee:${socket.data.employeeId}`);
-      socket.join('employees');
-      console.log('[socket-server] Socket joined room:', `employee:${socket.data.employeeId}`);
+      employeeSocketMap.set(employeeSocketKey(socket), socket.id);
+      console.log('[socket-server] Socket joined rooms:', rooms);
     }
   });
 
@@ -251,36 +276,38 @@ io.on('connection', (socket) => {
   socket.on('employee-status', (payload) => {
     if (!requireEmployeeSocket(socket)) return;
     const targetEmployeeId = cleanIdentifier(payload?.employeeId || socket.data.employeeId);
+    const ws = socket.data.workspaceId;
     if (targetEmployeeId && targetEmployeeId === socket.data.employeeId) {
-      io.to(`employee:${targetEmployeeId}`).emit('employee-status', payload);
+      io.to(employeeTargets(ws, targetEmployeeId)).emit('employee-status', payload);
     }
-    io.to('admins').emit('employee-status', payload);
+    io.to(adminTargets(ws)).emit('employee-status', payload);
   });
 
   socket.on('heartbeat', (payload) => {
     if (!requireEmployeeSocket(socket)) return;
-    io.to('admins').emit('heartbeat', payload);
+    io.to(adminTargets(socket.data.workspaceId)).emit('heartbeat', payload);
   });
 
   socket.on('new-alert', (payload) => {
     if (!requireAdminSocket(socket)) return;
     const targetEmployeeId = cleanIdentifier(payload?.employee_id || payload?.employeeId);
     if (!targetEmployeeId) return;
-    io.to(`employee:${targetEmployeeId}`).emit('new-alert', payload);
+    io.to(employeeTargets(socket.data.workspaceId, targetEmployeeId)).emit('new-alert', payload);
   });
 
   socket.on('security-event', (payload) => {
     if (!requireEmployeeSocket(socket)) return;
-    io.to('admins').emit('security-event', payload);
+    io.to(adminTargets(socket.data.workspaceId)).emit('security-event', payload);
   });
 
   socket.on('new-screenshot', (payload) => {
     if (!requireEmployeeSocket(socket)) return;
     const targetEmployeeId = cleanIdentifier(payload?.employeeId || payload?.userId || socket.data.employeeId);
+    const ws = socket.data.workspaceId;
     if (targetEmployeeId && targetEmployeeId === socket.data.employeeId) {
-      io.to(`employee:${targetEmployeeId}`).emit('new-screenshot', payload);
+      io.to(employeeTargets(ws, targetEmployeeId)).emit('new-screenshot', payload);
     }
-    io.to('admins').emit('new-screenshot', payload);
+    io.to(adminTargets(ws)).emit('new-screenshot', payload);
   });
 
   socket.on('stream-request', ({ employeeId, adminId }) => {
@@ -290,42 +317,48 @@ io.on('connection', (socket) => {
       adminId: socket.id,
       requester: socket.data.userId,
     });
-    io.to(`employee:${employeeId}`).emit('stream-request', { employeeId, adminId: socket.id });
+    // Only an employee of the sender's own workspace can be addressed.
+    const rooms = employeeTargets(socket.data.workspaceId, employeeId);
+    if (rooms.length) io.to(rooms).emit('stream-request', { employeeId, adminId: socket.id });
   });
 
   socket.on('stream-offer', ({ employeeId, adminId, sdp }) => {
     if (!requireEmployeeSocket(socket) || !employeeId || !adminId) return;
     if (cleanIdentifier(employeeId) !== socket.data.employeeId) return;
-    io.to(adminId).emit('stream-offer', { employeeId, sdp });
+    emitToSocketInWorkspace(socket, adminId, 'stream-offer', { employeeId, sdp }, { requireAdmin: true });
   });
 
   socket.on('stream-answer', ({ employeeId, adminId, sdp }) => {
     if (!requireAdminSocket(socket) || !employeeId || !adminId) return;
-    io.to(`employee:${employeeId}`).emit('stream-answer', { employeeId, adminId: socket.id, sdp });
+    const rooms = employeeTargets(socket.data.workspaceId, employeeId);
+    if (rooms.length) io.to(rooms).emit('stream-answer', { employeeId, adminId: socket.id, sdp });
   });
 
   socket.on('ice-candidate', ({ employeeId, adminId, candidate, from }) => {
     if (from === 'admin' && requireAdminSocket(socket) && employeeId) {
-      io.to(`employee:${employeeId}`).emit('ice-candidate', {
+      const rooms = employeeTargets(socket.data.workspaceId, employeeId);
+      if (!rooms.length) return;
+      io.to(rooms).emit('ice-candidate', {
         employeeId,
         adminId: socket.id,
         candidate,
         from: 'admin',
       });
     } else if (from === 'agent' && requireEmployeeSocket(socket) && adminId) {
-      io.to(adminId).emit('ice-candidate', {
+      emitToSocketInWorkspace(socket, adminId, 'ice-candidate', {
         employeeId: socket.data.employeeId,
         candidate,
         from: 'agent',
-      });
+      }, { requireAdmin: true });
     }
   });
 
   socket.on('stop-stream', ({ employeeId, adminId }) => {
     if (!requireAdminSocket(socket) || !employeeId) return;
-    io.to(`employee:${employeeId}`).emit('stop-stream', { employeeId, adminId: socket.id });
+    const rooms = employeeTargets(socket.data.workspaceId, employeeId);
+    if (rooms.length) io.to(rooms).emit('stop-stream', { employeeId, adminId: socket.id });
     if (adminId) {
-      io.to(adminId).emit('stop-stream', { employeeId });
+      emitToSocketInWorkspace(socket, adminId, 'stop-stream', { employeeId });
     }
   });
 });

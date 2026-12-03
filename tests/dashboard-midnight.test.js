@@ -3,16 +3,15 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const ts = require('typescript');
+const { createLoader, KARACHI_OVERNIGHT } = require('./_load-ts');
 function load(legacyMidnight = false) {
-  const source = fs.readFileSync(path.join(__dirname, '../lib/shifts.ts'), 'utf8');
-  const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
-  const module = { exports: {} };
-  const runtime = legacyMidnight ? { DateTimeFormat: function(locale, options) {
-    const { hour12, ...rest } = options;
-    return new Intl.DateTimeFormat(locale, { ...rest, hourCycle: options.hourCycle || 'h24' });
+  const runtime = legacyMidnight ? { ...Intl, DateTimeFormat: function(locale, options) {
+    const { hour12, ...rest } = options || {};
+    return new Intl.DateTimeFormat(locale, { ...rest, hourCycle: (options && options.hourCycle) || 'h24' });
   } } : Intl;
-  new Function('module', 'exports', 'Intl', code)(module, module.exports, runtime);
-  return module.exports;
+  const shifts = createLoader({ Intl: runtime })('shifts');
+  shifts.setWorkspaceShift(KARACHI_OVERNIGHT);
+  return shifts;
 }
 for (const legacy of [false, true]) {
   test(`overnight report keeps September 9 through midnight PKT (h24 runtime: ${legacy})`, () => {

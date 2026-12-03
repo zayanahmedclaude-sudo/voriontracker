@@ -1,21 +1,27 @@
 import { NextRequest } from 'next/server';
-import { sql } from '@/lib/db';
+import { featureOffResponse } from '@/lib/entitlements';
+import { sql, wsId } from '@/lib/db';
 import { requireAuth, err, ok } from '@/lib/api';
-import { createLiveKitToken, ensureLiveKitRoom, getLiveKitRoomName } from '@/lib/livekit';
+import { canAccessEmployeeLive, createLiveKitToken, ensureLiveKitRoom, getLiveKitRoomName } from '@/lib/livekit';
+import { tenantRoute } from '@/lib/tenant-context';
 
 export const dynamic = 'force-dynamic';
 
-export async function POST(req: NextRequest) {
-  const user = requireAuth(req);
+export const POST = tenantRoute(async function POST(req: NextRequest) {
+  const user = await requireAuth(req);
   if ('status' in user) return user;
+  const liveOff = await featureOffResponse('liveView');
+  if (liveOff) return liveOff;
 
   const { sessionId } = await req.json();
   if (!sessionId) return err('sessionId is required', 400);
+  if (!canAccessEmployeeLive(user, user.sub)) return err('Active session not found for this employee', 404);
 
   const [attendance] = await sql`
     SELECT id, employee_id
     FROM attendance
     WHERE id = ${sessionId}
+      AND workspace_id = ${wsId()}
       AND employee_id = ${user.sub}
       AND check_out IS NULL
     LIMIT 1
@@ -47,4 +53,4 @@ export async function POST(req: NextRequest) {
     console.error('[live/publisher-token] failed', error?.stack || error);
     return err(error?.message || 'Failed to create publisher token', 500);
   }
-}
+});

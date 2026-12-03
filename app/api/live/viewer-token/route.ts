@@ -1,9 +1,11 @@
 import { NextRequest } from 'next/server';
+import { featureOffResponse } from '@/lib/entitlements';
 import { NextResponse } from 'next/server';
-import { sql } from '@/lib/db';
+import { sql, wsId } from '@/lib/db';
 import { requireAuth, err, ok } from '@/lib/api';
-import { createLiveKitToken, getLiveKitRoomName } from '@/lib/livekit';
+import { canAccessEmployeeLive, createLiveKitToken, getLiveKitRoomName } from '@/lib/livekit';
 import { canAccessLiveMonitor, normalizeRole } from '@/lib/roles';
+import { tenantRoute } from '@/lib/tenant-context';
 
 export const dynamic = 'force-dynamic';
 
@@ -37,20 +39,24 @@ function rateLimitResponse(retryAfterMs: number) {
   );
 }
 
-export async function POST(req: NextRequest) {
-  const user = requireAuth(req);
+export const POST = tenantRoute(async function POST(req: NextRequest) {
+  const user = await requireAuth(req);
   if ('status' in user) return user;
+  const liveOff = await featureOffResponse('liveView');
+  if (liveOff) return liveOff;
   if (!canAccessLiveMonitor(normalizeRole(user.role))) return err('Forbidden', 403);
 
   const { employeeId, requestId } = await req.json();
   if (!employeeId) return err('employeeId is required', 400);
   if (!requestId) return err('requestId is required', 400);
+  if (!canAccessEmployeeLive(user, String(employeeId))) return err('Employee is not currently streaming', 404);
 
   const [attendance] = await sql`
     SELECT a.id, a.employee_id, p.full_name
     FROM attendance a
     JOIN public.profiles p ON p.id = a.employee_id
     WHERE a.employee_id = ${employeeId}
+      AND a.workspace_id = ${wsId()}
       AND COALESCE(p.account_status, 'active') <> 'terminated'
       AND a.check_out IS NULL
     ORDER BY a.check_in DESC
@@ -69,6 +75,7 @@ export async function POST(req: NextRequest) {
           expires_at = GREATEST(expires_at, NOW() + INTERVAL '120 seconds'),
           updated_at = NOW()
       WHERE id = ${requestId}
+        AND workspace_id = ${wsId()}
         AND employee_id = ${attendance.employee_id}
         AND attendance_id = ${attendance.id}
         AND requested_by = ${user.sub}
@@ -108,4 +115,4 @@ export async function POST(req: NextRequest) {
     console.error('[live/viewer-token] failed', error?.stack || error);
     return err(error?.message || 'Failed to create viewer token', 500);
   }
-}
+});

@@ -1,0 +1,5 @@
+{
+  "note": "Unswept tenant SQL sites per file (Phase 7.1). Counts may only go down. See tests/tenant-sql.test.js.",
+  "total": 0,
+  "files": {}
+}

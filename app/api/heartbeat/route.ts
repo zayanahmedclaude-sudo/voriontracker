@@ -1,5 +1,6 @@
+import { isValidZone } from '@/lib/shift-resolve';
 import { NextRequest } from 'next/server';
-import { sql } from '@/lib/db';
+import { sql, wsId } from '@/lib/db';
 import { requireAuth, ok, err } from '@/lib/api';
 import { emitSocketEvent } from '@/lib/socket';
 import { normalizePresenceStatus } from '@/lib/status';
@@ -7,11 +8,13 @@ import { ensureMonitoringSchema } from '@/lib/schema';
 import { requireAgentProtocol } from '@/lib/screenshot-protocol';
 import { agentOk } from '@/lib/agent-version';
 import { checkScreenshotSilence, raiseCaptureHealthAlert } from '@/lib/capture-health';
+import { tenantRoute } from '@/lib/tenant-context';
+import { agentRuntimePayload } from '@/lib/platform-runtime';
 
-export async function POST(req: NextRequest) {
+export const POST = tenantRoute(async function POST(req: NextRequest) {
   const protocolError = requireAgentProtocol(req);
   if (protocolError) return protocolError;
-  const user = requireAuth(req);
+  const user = await requireAuth(req);
   if ('status' in user) return user;
   await ensureMonitoringSchema();
 
@@ -21,7 +24,7 @@ export async function POST(req: NextRequest) {
   } catch {
     return err('Invalid or empty JSON body', 400);
   }
-  const { currentApp, activityPct, status: currentStatus, deviceId, hostname, appVersion, osPlatform, osVersion, installScope, capture } = body;
+  const { currentApp, activityPct, status: currentStatus, deviceId, hostname, appVersion, osPlatform, osVersion, installScope, capture, timeZone } = body;
   // Presence freshness must use the server clock. Agent clocks can be skewed,
   // which otherwise makes one dashboard consider a heartbeat stale while
   // another has just received the corresponding live event.
@@ -35,24 +38,35 @@ export async function POST(req: NextRequest) {
     const queueDepth = Number(capture?.queueDepth);
     const pendingScreenshots = Number.isFinite(queueDepth) && queueDepth >= 0 ? Math.min(Math.round(queueDepth), 1_000_000) : null;
     await sql`
-      INSERT INTO employee_status(employee_id, current_status, current_app, last_activity, updated_at, pending_screenshots)
-      VALUES(${user.sub}, ${statusValue}, ${currentApp ?? null}, ${now}, NOW(), ${pendingScreenshots})
+      INSERT INTO employee_status(workspace_id, employee_id, current_status, current_app, last_activity, updated_at, pending_screenshots)
+      VALUES(${wsId()}, ${user.sub}, ${statusValue}, ${currentApp ?? null}, ${now}, NOW(), ${pendingScreenshots})
       ON CONFLICT (employee_id) DO UPDATE
       SET current_status = ${statusValue}, current_app = ${currentApp ?? null}, last_activity = ${now}, updated_at = NOW(),
           pending_screenshots = ${pendingScreenshots}
     `;
 
+    // The desktop app sends the computer's time zone. Keep when it first differed,
+    // so People can show "time zone changed: travelling?" after 24 hours.
+    if (typeof timeZone === 'string' && timeZone.length <= 64 && isValidZone(timeZone)) {
+      await sql`
+        UPDATE public.profiles
+           SET detected_time_zone = ${timeZone},
+               detected_time_zone_since = CASE WHEN detected_time_zone IS DISTINCT FROM ${timeZone} THEN NOW() ELSE detected_time_zone_since END
+         WHERE id = ${user.sub} AND workspace_id = ${wsId()} AND detected_time_zone IS DISTINCT FROM ${timeZone}
+      `.catch(() => null);
+    }
+
     if (deviceId) {
       await sql`
         INSERT INTO device_registrations (
-          device_id, employee_id, hostname, os_platform, os_version, app_version,
+          workspace_id, device_id, employee_id, hostname, os_platform, os_version, app_version,
           install_scope, is_company_device, last_seen_at, updated_at
         )
         VALUES (
-          ${String(deviceId)}, ${user.sub}, ${hostname || null}, ${osPlatform || null}, ${osVersion || null},
+          ${wsId()}, ${String(deviceId)}, ${user.sub}, ${hostname || null}, ${osPlatform || null}, ${osVersion || null},
           ${appVersion || null}, ${installScope || null}, TRUE, NOW(), NOW()
         )
-        ON CONFLICT (device_id) DO UPDATE SET
+        ON CONFLICT (workspace_id, device_id) DO UPDATE SET
           employee_id = EXCLUDED.employee_id,
           hostname = COALESCE(EXCLUDED.hostname, device_registrations.hostname),
           os_platform = COALESCE(EXCLUDED.os_platform, device_registrations.os_platform),
@@ -93,9 +107,10 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    return agentOk(req, user, { ok: true });
+    // Phase 7.4: the agent learns (and stores) its company and the maintenance switch.
+    return agentOk(req, user, { ok: true, ...(await agentRuntimePayload().catch(() => ({}))) });
   } catch (e: any) {
     console.error('POST /api/heartbeat error:', e?.message || e);
     return err(e?.message || 'Internal server error', 500);
   }
-}
+});

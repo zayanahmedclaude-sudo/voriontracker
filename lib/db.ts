@@ -1,6 +1,15 @@
 // lib/db.ts
 import { Pool, PoolClient } from 'pg';
 import type { Role, ShiftType } from './roles';
+import { boundWorkspaceId, currentWorkspaceId } from './tenant-context';
+
+/**
+ * Phase 7.1: the caller's workspace, for explicit tenant filters and inserts:
+ *   sql`SELECT … FROM profiles WHERE workspace_id = ${wsId()} AND id = ${id}`
+ * Bound by requireAuth / device auth (tenantRoute) or runWithWorkspace (jobs).
+ * tests/tenant-sql.test.js fails on tenant SQL that doesn't mention workspace_id.
+ */
+export const wsId = (): string => currentWorkspaceId();
 
 function stripQuotes(value: string): string {
   const trimmed = value.trim();
@@ -21,10 +30,66 @@ export function invalidateColumnCache(tableName: string) {
 if (connectionString) {
   try {
     pool = new Pool({ connectionString });
+    // An idle client closed by the server/PgBouncer emits 'error' on the pool;
+    // without a listener node-pg rethrows it and kills the process. The pool
+    // discards that client by itself, so logging is enough.
+    pool.on('error', (error) => console.error('Idle database client error:', error.message));
   } catch (error) {
     console.error('Failed to parse DATABASE_URL:', error);
     throw error;
   }
+}
+
+// ── Row-level security (Phase 7.2, migrations/20261224_row_level_security.sql) ──
+//
+// With SHIFTORA_RLS=on, every query made for a request or job that is bound to a
+// workspace runs in a transaction that starts with
+//   SET LOCAL ROLE shiftora_app; SELECT set_config('app.workspace_id', <ws>, true)
+// so Postgres itself only returns and accepts that workspace's rows. Both
+// settings end at COMMIT/ROLLBACK, so nothing leaks to the next PgBouncer client
+// (never use a session-level SET through :6432). Unbound work (sign-in lookups,
+// the platform console, cross-workspace job loops) runs as the login role, as
+// before. SHIFTORA_RLS unset/off is the instant rollback.
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const RLS_ROLE = 'shiftora_app';
+
+export function rlsEnabled(): boolean {
+  return /^(1|on|true|yes)$/i.test(String(process.env.SHIFTORA_RLS || '').trim());
+}
+
+/** The workspace RLS should enforce for the running code, or null to run as the login role. */
+function rlsWorkspace(): string | null {
+  if (!rlsEnabled()) return null;
+  const ws = boundWorkspaceId();
+  if (!ws) return null;
+  if (!UUID_RE.test(ws)) throw new Error('Refusing to run a query for an invalid workspace id');
+  return ws;
+}
+
+/** One round trip: start the transaction and scope it (ws is a validated uuid, so inlining is safe). */
+function scopeStatement(ws: string, readWrite = true) {
+  return `BEGIN${readWrite ? ' READ WRITE' : ''}; SET LOCAL ROLE ${RLS_ROLE}; SELECT set_config('app.workspace_id', '${ws}', true)`;
+}
+
+async function scopedQuery(ws: string, text: string, values: any[]) {
+  const client = await pool!.connect();
+  try {
+    await client.query(scopeStatement(ws));
+    const res = await client.query(text, values);
+    await client.query('COMMIT');
+    return res;
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+/** pool.query, scoped to the bound workspace when RLS is on. */
+async function runQuery(text: string, values: any[]) {
+  const ws = rlsWorkspace();
+  return ws ? scopedQuery(ws, text, values) : pool!.query(text, values);
 }
 
 export function getPoolStats() {
@@ -37,7 +102,13 @@ export async function withTransaction<T>(callback: (client: PoolClient) => Promi
   if (!pool) throw new Error('DATABASE_URL environment variable is not set');
   const client = await pool.connect();
   try {
-    await client.query('BEGIN');
+    // READ WRITE explicitly: through PgBouncer (transaction pooling) a server
+    // connection can carry a session-level `SET default_transaction_read_only`
+    // left by another client, which made a plain BEGIN fail with "cannot execute
+    // UPDATE in a read-only transaction" (2026-12-02 screenshot clean-up).
+    // Session SETs must never be sent through :6432; use SET LOCAL / BEGIN READ ONLY.
+    const ws = rlsWorkspace();
+    await client.query(ws ? scopeStatement(ws) : 'BEGIN READ WRITE');
     const result = await callback(client);
     await client.query('COMMIT');
     return result;
@@ -55,6 +126,8 @@ export async function withTransaction<T>(callback: (client: PoolClient) => Promi
 
 export async function withClient<T>(callback: (client: PoolClient) => Promise<T>) {
   if (!pool) throw new Error('DATABASE_URL environment variable is not set');
+  // Under RLS a bare client would run as the login role: use a scoped transaction instead.
+  if (rlsWorkspace()) return withTransaction(callback);
   const client = await pool.connect();
   try {
     return await callback(client);
@@ -65,7 +138,7 @@ export async function withClient<T>(callback: (client: PoolClient) => Promise<T>
 
 export async function queryRows(text: string, values: any[] = []) {
   if (!pool) throw new Error('DATABASE_URL environment variable is not set');
-  const res = await pool.query(text, values);
+  const res = await runQuery(text, values);
   return res.rows;
 }
 
@@ -96,7 +169,7 @@ export const sql: any = async (strings: TemplateStringsArray, ...values: any[]) 
     (acc, s, i) => acc + s + (i < values.length ? `$${i + 1}` : ''),
     ''
   );
-  const res = await pool.query(text, values);
+  const res = await runQuery(text, values);
   return res.rows;
 };
 

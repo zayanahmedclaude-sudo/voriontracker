@@ -1,4 +1,12 @@
 import { createClient } from 'redis';
+import { currentWorkspaceId } from './tenant-context';
+
+// Phase 7.1: every key and every namespace version is per workspace. Callers
+// keep writing 'users:list:manage'; the cache stores it as
+// '<workspaceId>|users:list:manage', so one company's cached response is never
+// served to another, and bumpCacheVersion('users') only invalidates the
+// caller's company.
+const tenantKey = (key: string) => `${currentWorkspaceId()}|${key}`;
 
 // Shared response cache backed by Redis (REDIS_URL), with an in-process
 // fallback. Redis problems must never slow or break a request: every Redis
@@ -86,11 +94,12 @@ async function namespaceVersion(namespace: string) {
 // Invalidate every key in a namespace (the part of the key before the first ':').
 export async function bumpCacheVersion(namespace: string) {
   const s = store();
-  s.versions.delete(namespace);
-  for (const key of s.local.keys()) if (key.startsWith(`${namespace}:`)) s.local.delete(key);
+  const scoped = tenantKey(namespace);
+  s.versions.delete(scoped);
+  for (const key of s.local.keys()) if (key.startsWith(`${scoped}:`)) s.local.delete(key);
   const client = redis();
   if (!client) return;
-  try { await withTimeout(client.incr(`${PREFIX}ver:${namespace}`)); } catch {}
+  try { await withTimeout(client.incr(`${PREFIX}ver:${scoped}`)); } catch {}
 }
 
 function readLocal(key: string) {
@@ -111,8 +120,9 @@ function writeLocal(key: string, value: unknown, ttlSeconds: number) {
 
 export async function cached<T>(key: string, ttlSeconds: number, loader: () => Promise<T>): Promise<T> {
   const s = store();
-  const namespace = key.split(':')[0];
-  const fullKey = `${key}@${await namespaceVersion(namespace)}`;
+  const scopedKey = tenantKey(key);
+  const namespace = scopedKey.split(':')[0]; // '<workspaceId>|users'
+  const fullKey = `${scopedKey}@${await namespaceVersion(namespace)}`;
 
   const local = readLocal(fullKey);
   if (local !== undefined) { s.hits += 1; return local as T; }

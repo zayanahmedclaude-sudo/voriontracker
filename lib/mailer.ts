@@ -19,10 +19,14 @@ const SMTP_PORT = Number(getMailSetting('SMTP_PORT', getMailSetting('GMAIL_PORT'
 const SMTP_USER = getMailSetting('SMTP_USER', getMailSetting('GMAIL_USER', ''));
 const SMTP_PASS = getMailSetting('SMTP_PASS', getMailSetting('GMAIL_APP_PASSWORD', getMailSetting('GMAIL_PASS', '')));
 const SMTP_FROM_EMAIL = getMailSetting('SMTP_FROM_EMAIL', getMailSetting('GMAIL_FROM', SMTP_USER));
-const SMTP_FROM_NAME = getMailSetting('SMTP_FROM_NAME', getMailSetting('GMAIL_FROM_NAME', 'Vorion'));
-const APP_URL = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
+const SMTP_FROM_NAME = getMailSetting('SMTP_FROM_NAME', getMailSetting('GMAIL_FROM_NAME', 'Shiftora'));
+const APP_URL = (process.env.APP_URL || process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000').replace(/\/$/, '');
 const SMTP_SECURE = getBooleanSetting('SMTP_SECURE', SMTP_PORT === 465);
 const SMTP_REQUIRE_TLS = getBooleanSetting('SMTP_REQUIRE_TLS', true);
+
+/** Product name in every email. The support address stays configurable until the domain is chosen (D9). */
+const BRAND = 'Shiftora';
+const SUPPORT_EMAIL = getMailSetting('SUPPORT_EMAIL', 'support@vorionsystems.com');
 
 let transporter: nodemailer.Transporter | null = null;
 
@@ -60,6 +64,70 @@ function escapeHtml(str: string) {
     .replace(/'/g, '&#39;');
 }
 
+const FONT = "Arial,Helvetica,sans-serif";
+
+/** A primary button (table-free <a>, works in every mail client). */
+function button(href: string, label: string) {
+  return `<a href="${escapeHtml(href)}" style="background:#0C0F14;color:#D4F65A;padding:11px 20px;border-radius:9px;text-decoration:none;display:inline-block;font-family:${FONT};font-size:14px;font-weight:700;">${escapeHtml(label)}</a>`;
+}
+
+/** "If the button doesn't work" fallback link. */
+function linkFallback(href: string) {
+  return `<p style="margin:20px 0 0;font-family:${FONT};font-size:12px;line-height:1.6;color:#64748b;">If the button doesn't work, copy this link into your browser:<br><span style="word-break:break-all;color:#334155;">${escapeHtml(href)}</span></p>`;
+}
+
+/**
+ * Shared Shiftora email layout. The header is a text wordmark (the prototype's
+ * lime mark + "shiftora"), not an image, so it shows even when images are blocked.
+ */
+function brandedEmail(opts: { title: string; preheader: string; body: string }) {
+  const year = new Date().getFullYear();
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<meta name="color-scheme" content="light">
+<meta name="supported-color-schemes" content="light">
+<title>${escapeHtml(opts.title)}</title>
+</head>
+<body style="margin:0;padding:0;background-color:#F6F7F3;">
+  <div style="display:none;max-height:0;overflow:hidden;font-size:1px;line-height:1px;color:#F6F7F3;">${escapeHtml(opts.preheader)}</div>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#F6F7F3;">
+    <tr>
+      <td align="center" style="padding:32px 16px;">
+        <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="width:600px;max-width:600px;background-color:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #E4E7DE;">
+          <tr>
+            <td style="padding:22px 32px;background-color:#0C0F14;">
+              <table role="presentation" cellpadding="0" cellspacing="0"><tr>
+                <td style="width:30px;height:30px;background-color:#D4F65A;border-radius:8px;text-align:center;vertical-align:middle;font-family:${FONT};font-size:17px;font-weight:700;color:#0C0F14;">s</td>
+                <td style="padding-left:10px;font-family:${FONT};font-size:19px;font-weight:700;letter-spacing:-0.3px;color:#F1F3F6;">shiftora</td>
+              </tr></table>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:36px 32px 32px;font-family:${FONT};font-size:15px;line-height:1.6;color:#334155;">
+              ${opts.body}
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:18px 32px;background-color:#F8FAF6;border-top:1px solid #E4E7DE;font-family:${FONT};font-size:12px;color:#64748b;">
+              &copy; ${year} ${BRAND} &middot; Support:
+              <a href="mailto:${escapeHtml(SUPPORT_EMAIL)}" style="color:#334155;text-decoration:underline;">${escapeHtml(SUPPORT_EMAIL)}</a>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+}
+
+const heading = (text: string) => `<h1 style="margin:0 0 12px;font-family:${FONT};font-size:23px;line-height:1.3;color:#0C0F14;">${text}</h1>`;
+const para = (html: string) => `<p style="margin:0 0 16px;">${html}</p>`;
+
 /**
  * Sends a "here are your account credentials" email.
  * Used for roles that are created with an admin-set password up front
@@ -76,123 +144,39 @@ export async function sendCredentialsEmail(opts: {
 
   const roleLabel = role.replace(/_/g, ' ');
   const loginUrl = `${APP_URL}/login`;
-  const currentYear = new Date().getFullYear();
+  const label = (text: string) => `<span style="display:block;font-size:11px;font-weight:700;letter-spacing:.6px;text-transform:uppercase;color:#64748b;">${text}</span>`;
 
-  const html = `
-<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta http-equiv="X-UA-Compatible" content="IE=edge">
-<meta name="color-scheme" content="light">
-<meta name="supported-color-schemes" content="light">
-<title>Welcome to Vorion</title>
-</head>
-<body style="margin:0;padding:0;background-color:#eef1f6;">
-  <div style="display:none;max-height:0;overflow:hidden;font-size:1px;line-height:1px;color:#eef1f6;">
-    Your Vorion account is ready. Sign in with the credentials inside.
-  </div>
-
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#eef1f6;">
-    <tr>
-      <td align="center" style="padding:32px 16px;">
-        <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="width:600px;max-width:600px;background-color:#ffffff;border-radius:16px;overflow:hidden;box-shadow:0 2px 10px rgba(23,32,51,0.06);">
-          <tr>
-            <td align="center" style="padding:24px 36px;background-color:#0A0E1A;">
-              <img
-                src="${APP_URL}/logo.png?v=1"
-                width="200"
-                alt="Vorion Systems"
-                style="display:block;width:200px;max-width:100%;height:auto;margin:0 auto;border:0;outline:none;text-decoration:none;"
-              >
-            </td>
-          </tr>
-
-          <tr>
-            <td style="padding:40px 36px 32px;font-family:Arial,Helvetica,sans-serif;">
-              <h1 style="margin:0 0 12px;font-size:24px;line-height:1.3;color:#172033;">
-                Welcome, ${escapeHtml(name)}
-              </h1>
-
-              <p style="margin:0 0 24px;font-size:15px;line-height:1.6;color:#3f4a5e;">
-                Your Vorion account has been created. You've been added as
-                <strong style="color:#172033;">${escapeHtml(roleLabel)}</strong>.
-              </p>
-
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;">
-                <tr>
-                  <td style="padding:20px 22px;">
-                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
-                      <tr>
-                        <td style="padding-bottom:16px;">
-                          <span style="display:block;font-family:Arial,Helvetica,sans-serif;font-size:11px;font-weight:700;letter-spacing:.6px;text-transform:uppercase;color:#64748b;">
-                            Email
-                          </span>
-                          <span style="display:block;margin-top:4px;font-family:Arial,Helvetica,sans-serif;font-size:15px;color:#172033;">
-                            ${escapeHtml(to)}
-                          </span>
-                        </td>
-                      </tr>
-                      <tr>
-                        <td style="border-top:1px solid #e2e8f0;padding-top:16px;">
-                          <span style="display:block;font-family:Arial,Helvetica,sans-serif;font-size:11px;font-weight:700;letter-spacing:.6px;text-transform:uppercase;color:#64748b;">
-                            Password
-                          </span>
-                          <span style="display:block;margin-top:4px;font-family:'Courier New',monospace;font-size:17px;font-weight:700;letter-spacing:.5px;color:#172033;background-color:#eef2f8;padding:8px 12px;border-radius:6px;">
-                            ${escapeHtml(password)}
-                          </span>
-                        </td>
-                      </tr>
-                    </table>
-                  </td>
-                </tr>
-              </table>
-
-              <p style="margin:24px 0 0;">
-                <a href="${loginUrl}" style="background:#1E5AE0;color:#ffffff;padding:10px 18px;border-radius:8px;text-decoration:none;display:inline-block;font-family:Arial,Helvetica,sans-serif;font-size:14px;font-weight:700;">
-                  Sign in
-                </a>
-              </p>
-
-              <p style="margin:24px 0 0;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:1.6;color:#94a3b8;">
-                If you weren't expecting this email, you can safely ignore it or contact our support team.
-              </p>
-            </td>
-          </tr>
-
-          <tr>
-            <td style="padding:20px 36px;background-color:#f8fafc;border-top:1px solid #e2e8f0;">
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
-                <tr>
-                  <td style="font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#64748b;">
-                    &copy; ${currentYear} Vorion Systems &middot; Support:
-                    <a href="mailto:support@vorionsystems.com" style="color:#2563eb;text-decoration:none;">support@vorionsystems.com</a>
-                  </td>
-                </tr>
-              </table>
-            </td>
-          </tr>
-        </table>
-      </td>
-    </tr>
-  </table>
-</body>
-</html>
-  `;
+  const html = brandedEmail({
+    title: `Welcome to ${BRAND}`,
+    preheader: `Your ${BRAND} account is ready. Sign in with the details inside.`,
+    body: `
+      ${heading(`Welcome, ${escapeHtml(name)}`)}
+      ${para(`Your ${BRAND} account has been created. You've been added as <strong style="color:#0C0F14;">${escapeHtml(roleLabel)}</strong>.`)}
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#F8FAF6;border:1px solid #E4E7DE;border-radius:12px;">
+        <tr><td style="padding:18px 20px;">
+          ${label('Email')}
+          <span style="display:block;margin-top:4px;font-size:15px;color:#0C0F14;">${escapeHtml(to)}</span>
+          <div style="border-top:1px solid #E4E7DE;margin:14px 0;"></div>
+          ${label('Temporary password')}
+          <span style="display:block;margin-top:4px;font-family:'Courier New',monospace;font-size:17px;font-weight:700;letter-spacing:.5px;color:#0C0F14;background-color:#EEF1E8;padding:8px 12px;border-radius:6px;">${escapeHtml(password)}</span>
+        </td></tr>
+      </table>
+      <p style="margin:24px 0 0;">${button(loginUrl, 'Sign in')}</p>
+      <p style="margin:20px 0 0;font-size:12px;line-height:1.6;color:#64748b;">Please change this password after you sign in. If you weren't expecting this email, you can ignore it or contact support.</p>`,
+  });
 
   const text =
-    `Welcome, ${name}\n\n` +
+    `Welcome to ${BRAND}, ${name}\n\n` +
     `An account has been created for you as ${roleLabel}.\n\n` +
-    `Username / Email: ${to}\n` +
-    `Temporary Password: ${password}\n\n` +
-    `Log in: ${loginUrl}\n\n` +
-    `For security, please log in and change your password as soon as possible.`;
+    `Email: ${to}\n` +
+    `Temporary password: ${password}\n\n` +
+    `Sign in: ${loginUrl}\n\n` +
+    `Please change your password after you sign in.`;
 
   const info = await t.sendMail({
     from: `"${SMTP_FROM_NAME}" <${SMTP_FROM_EMAIL}>`,
     to,
-    subject: 'Your account credentials',
+    subject: `Your ${BRAND} account`,
     html,
     text,
   });
@@ -209,30 +193,26 @@ export async function sendInviteEmail(opts: {
   const t = getTransporter();
   const roleLabel = role.replace(/_/g, ' ');
 
-  const html = `
-    <div style="font-family: -apple-system, Segoe UI, Roboto, Arial, sans-serif; max-width: 480px; margin: 0 auto;">
-      <h2 style="color:#0A0E1A;">You're invited, ${escapeHtml(name)}</h2>
-      <p>An account was created for you as <strong>${escapeHtml(roleLabel)}</strong>.</p>
-      <p>Use the button below to finish setting up your account and choose a password.</p>
-      <p>
-        <a href="${actionUrl}" style="background:#1E5AE0;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;display:inline-block;">
-          Accept invitation
-        </a>
-      </p>
-      <p style="color:#888; font-size:12px;">If the button does not work, copy and paste this link into your browser:</p>
-      <p style="word-break:break-all; color:#1E5AE0;">${escapeHtml(actionUrl)}</p>
-    </div>
-  `;
+  const html = brandedEmail({
+    title: `You're invited to ${BRAND}`,
+    preheader: `Finish setting up your ${BRAND} account.`,
+    body: `
+      ${heading(`You're invited, ${escapeHtml(name)}`)}
+      ${para(`An account was created for you as <strong style="color:#0C0F14;">${escapeHtml(roleLabel)}</strong>.`)}
+      ${para('Use the button below to finish setting up your account and choose a password.')}
+      <p style="margin:8px 0 0;">${button(actionUrl, 'Accept invitation')}</p>
+      ${linkFallback(actionUrl)}`,
+  });
 
   const text =
-    `You have been invited to Vorion, ${name}\n\n` +
+    `You have been invited to ${BRAND}, ${name}\n\n` +
     `An account was created for you as ${roleLabel}.\n\n` +
-    `Complete your setup here: ${actionUrl}`;
+    `Finish setting up your account: ${actionUrl}`;
 
   const info = await t.sendMail({
     from: `"${SMTP_FROM_NAME}" <${SMTP_FROM_EMAIL}>`,
     to,
-    subject: 'You are invited to Vorion',
+    subject: `You're invited to ${BRAND}`,
     html,
     text,
   });
@@ -247,27 +227,23 @@ export async function sendVerificationEmail(opts: {
   const { to, name, actionUrl } = opts;
   const t = getTransporter();
 
-  const html = `
-    <div style="font-family: -apple-system, Segoe UI, Roboto, Arial, sans-serif; max-width: 480px; margin: 0 auto;">
-      <h2 style="color:#0A0E1A;">Verify your account</h2>
-      <p>Hello ${escapeHtml(name)},</p>
-      <p>Use the button below to verify your account and continue.</p>
-      <p>
-        <a href="${actionUrl}" style="background:#1E5AE0;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;display:inline-block;">
-          Verify account
-        </a>
-      </p>
-      <p style="color:#888; font-size:12px;">If the button does not work, copy and paste this link into your browser:</p>
-      <p style="word-break:break-all; color:#1E5AE0;">${escapeHtml(actionUrl)}</p>
-    </div>
-  `;
+  const html = brandedEmail({
+    title: `Verify your ${BRAND} account`,
+    preheader: `Verify your ${BRAND} account to continue.`,
+    body: `
+      ${heading('Verify your account')}
+      ${para(`Hello ${escapeHtml(name)},`)}
+      ${para(`Use the button below to verify your ${BRAND} account and continue.`)}
+      <p style="margin:8px 0 0;">${button(actionUrl, 'Verify account')}</p>
+      ${linkFallback(actionUrl)}`,
+  });
 
-  const text = `Verify your account for ${name}: ${actionUrl}`;
+  const text = `Verify your ${BRAND} account, ${name}: ${actionUrl}`;
 
   const info = await t.sendMail({
     from: `"${SMTP_FROM_NAME}" <${SMTP_FROM_EMAIL}>`,
     to,
-    subject: 'Verify your Vorion account',
+    subject: `Verify your ${BRAND} account`,
     html,
     text,
   });
@@ -282,27 +258,23 @@ export async function sendPasswordResetEmail(opts: {
   const { to, name, actionUrl } = opts;
   const t = getTransporter();
 
-  const html = `
-    <div style="font-family: -apple-system, Segoe UI, Roboto, Arial, sans-serif; max-width: 480px; margin: 0 auto;">
-      <h2 style="color:#0A0E1A;">Reset your password</h2>
-      <p>Hello ${escapeHtml(name)},</p>
-      <p>Use the button below to choose a new password for your Vorion account.</p>
-      <p>
-        <a href="${actionUrl}" style="background:#1E5AE0;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;display:inline-block;">
-          Reset password
-        </a>
-      </p>
-      <p style="color:#888; font-size:12px;">If the button does not work, copy and paste this link into your browser:</p>
-      <p style="word-break:break-all; color:#1E5AE0;">${escapeHtml(actionUrl)}</p>
-    </div>
-  `;
+  const html = brandedEmail({
+    title: `Reset your ${BRAND} password`,
+    preheader: `Choose a new password for your ${BRAND} account.`,
+    body: `
+      ${heading('Reset your password')}
+      ${para(`Hello ${escapeHtml(name)},`)}
+      ${para(`Use the button below to choose a new password for your ${BRAND} account. If you didn't ask for this, you can ignore this email.`)}
+      <p style="margin:8px 0 0;">${button(actionUrl, 'Reset password')}</p>
+      ${linkFallback(actionUrl)}`,
+  });
 
-  const text = `Reset your Vorion password, ${name}: ${actionUrl}`;
+  const text = `Reset your ${BRAND} password, ${name}: ${actionUrl}`;
 
   const info = await t.sendMail({
     from: `"${SMTP_FROM_NAME}" <${SMTP_FROM_EMAIL}>`,
     to,
-    subject: 'Reset your Vorion password',
+    subject: `Reset your ${BRAND} password`,
     html,
     text,
   });
@@ -338,4 +310,11 @@ export async function sendScreenshotFlagReportEmail(opts: {
     cc: opts.cc || [],
     messageId: info?.messageId,
   });
+}
+
+/** Short plain notice (support access requests and break-glass alerts). */
+export async function sendNoticeEmail(opts: { to: string; subject: string; text: string }) {
+  const t = getTransporter();
+  const html = `<div style="font-family:Arial,sans-serif;font-size:14px;line-height:1.55;color:#101828">${escapeHtml(opts.text).replace(/\n/g, '<br>')}</div>`;
+  await t.sendMail({ from: `"${SMTP_FROM_NAME}" <${SMTP_FROM_EMAIL}>`, to: opts.to, subject: opts.subject, text: opts.text, html });
 }

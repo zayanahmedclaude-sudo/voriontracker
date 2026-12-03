@@ -124,9 +124,20 @@ if [[ "$HEALTHY" != "true" ]]; then
 fi
 
 docker image tag "$IMAGE_NAME:$DEPLOY_SHA" "$IMAGE_NAME:latest"
+
+# Scheduled jobs run in the `worker` container (same image). A worker failure
+# never rolls back a healthy backend; it is reported so it can be fixed.
+echo "Starting the scheduled-jobs worker..."
+if ! grep -q '^CRON_SECRET=.\+' .env; then
+  echo "Warning: CRON_SECRET is not set in .env, so the worker can't call the backend. Scheduled jobs will not run."
+elif ! BACKEND_IMAGE_TAG="$DEPLOY_SHA" docker compose up --detach --no-deps --force-recreate --no-build worker; then
+  echo "Warning: the backend is live, but the worker didn't start. Scheduled jobs are not running."
+  docker compose logs --tail=50 worker || true
+fi
+
 if ! /opt/vorion-backend/scripts/cleanup-backend-images.sh; then
   echo "Warning: deployment succeeded, but image cleanup failed."
 fi
 echo "Deployment successful."
 echo "Commit: $DEPLOY_SHA"
-docker compose ps "$SERVICE"
+docker compose ps "$SERVICE" worker

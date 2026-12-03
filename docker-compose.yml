@@ -35,6 +35,32 @@ services:
     mem_limit: 512m
     cpus: 1.0
 
+  # Scheduled jobs: calls the backend's /api/cron/timeline every minute
+  # (timeline, auto-checkout, daily roll-up, retention, screenshot retention,
+  # webhook deliveries). Same image as the backend; needs CRON_SECRET in .env.
+  worker:
+    image: "vorion-backend:${BACKEND_IMAGE_TAG:-latest}"
+    container_name: vorion-worker
+    restart: unless-stopped
+    command: ["node", "scripts/run-timeline-worker.cjs"]
+
+    env_file:
+      - .env
+
+    environment:
+      NODE_ENV: production
+      TIMELINE_WORKER_URL: http://backend:3000
+
+    depends_on:
+      backend:
+        condition: service_healthy
+
+    networks:
+      - vorion_private
+
+    mem_limit: 128m
+    cpus: 0.25
+
 networks:
   vorion_private:
     external: true

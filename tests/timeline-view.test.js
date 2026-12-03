@@ -1,11 +1,11 @@
-﻿const assert = require('node:assert/strict');
+const assert = require('node:assert/strict');
 const test = require('node:test');
-const fs = require('node:fs');
-const ts = require('typescript');
-const source = fs.readFileSync(require('node:path').join(__dirname, '../lib/timeline-view.ts'), 'utf8');
-const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
-const loaded = { exports: {} };
-new Function('module', 'exports', compiled)(loaded, loaded.exports);
+const { createLoader, KARACHI_OVERNIGHT } = require('./_load-ts');
+// lib/shifts uses UTC until the workspace zone is loaded; these cases were written
+// against the Karachi overnight shift (16:00 -> 07:00, fifteen hours).
+const load = createLoader();
+load('shifts').setWorkspaceShift(KARACHI_OVERNIGHT);
+const loaded = { exports: load('timeline-view') };
 const { activityMinutes, hourlyHeatmap, csvCell } = loaded.exports;
 test('timeline resolves overlapping work, idle and breaks without counting twice', () => {
   const segments = [{type:'work',startMinute:0,endMinute:60},{type:'idle',startMinute:20,endMinute:40},{type:'break',startMinute:30,endMinute:45}];

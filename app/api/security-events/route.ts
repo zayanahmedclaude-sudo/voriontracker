@@ -2,10 +2,12 @@ import { NextRequest } from 'next/server';
 import { requireAuth, ok, err } from '@/lib/api';
 import { createSecurityEvent, listSecurityEvents, listSecurityEventsPage } from '@/lib/security';
 import { emitSocketEvent } from '@/lib/socket';
+import { announceIncidentIfNew, isRuleEnabled } from '@/lib/alert-rules';
 import { canMonitorAll, normalizeRole } from '@/lib/roles';
+import { tenantRoute } from '@/lib/tenant-context';
 
-export async function GET(req: NextRequest) {
-  const user = requireAuth(req);
+export const GET = tenantRoute(async function GET(req: NextRequest) {
+  const user = await requireAuth(req);
   if ('status' in user) return user;
   const role = normalizeRole(user.role);
 
@@ -37,10 +39,10 @@ export async function GET(req: NextRequest) {
     console.error('GET /api/security-events error:', e?.message || e);
     return err('Internal server error', 500);
   }
-}
+});
 
-export async function POST(req: NextRequest) {
-  const user = requireAuth(req);
+export const POST = tenantRoute(async function POST(req: NextRequest) {
+  const user = await requireAuth(req);
   if ('status' in user) return user;
   const role = normalizeRole(user.role);
 
@@ -58,7 +60,10 @@ export async function POST(req: NextRequest) {
       actionTaken: body?.action_taken || body?.actionTaken || null,
     });
 
-    try {
+    // Incidents → Alert rules: the event is stored above either way; a rule
+    // that is off only stops admins being told.
+    if (await isRuleEnabled(event.eventType)) try {
+      announceIncidentIfNew({ eventType: event.eventType, employeeId: event.employeeId, computerName: event.computerName, createdAt: event.createdAt });
       await emitSocketEvent('security-event', {
         id: event.id,
         employeeId: event.employeeId,
@@ -78,4 +83,4 @@ export async function POST(req: NextRequest) {
     console.error('POST /api/security-events error:', e?.message || e);
     return err(e?.message || 'Internal server error', 500);
   }
-}
+});

@@ -1,4 +1,5 @@
-import { queryRows, sql, withTransaction } from './db';
+import { queryRows, sql, withTransaction, wsId } from './db';
+import { checkRuntimeSchema } from './schema';
 
 export type PolicyScopeType = 'global' | 'department' | 'employee';
 
@@ -147,21 +148,28 @@ function applyPolicyOverride(base: PolicySettings, override: PolicyScopeSettings
   };
 }
 
+/** A department id from a request body must belong to the caller's workspace. */
+async function assertDepartmentInWorkspace(departmentId: string | null | undefined) {
+  if (!departmentId) return;
+  const rows = await sql`SELECT 1 FROM departments WHERE id = ${departmentId} AND workspace_id = ${wsId()} LIMIT 1`;
+  if (!rows?.length) throw new Error('Department was not found');
+}
+
 async function assertEmployeeBelongsToDepartment(employeeEmail: string, departmentId: string, client?: { query: (text: string, values?: any[]) => Promise<{ rows: any[] }> }) {
   const text = `
     SELECT p.id, p.email, p.department_id, d.name AS department_name
     FROM public.profiles p
     LEFT JOIN departments d ON d.id = p.department_id
-    WHERE LOWER(p.email) = $1
+    WHERE LOWER(p.email) = $1 AND p.workspace_id = $2
     LIMIT 1
   `;
   const runner = client
-    ? await client.query(text, [employeeEmail])
+    ? await client.query(text, [employeeEmail, wsId()])
     : { rows: await sql`
         SELECT p.id, p.email, p.department_id, d.name AS department_name
         FROM public.profiles p
         LEFT JOIN departments d ON d.id = p.department_id
-        WHERE LOWER(p.email) = ${employeeEmail}
+        WHERE LOWER(p.email) = ${employeeEmail} AND p.workspace_id = ${wsId()}
         LIMIT 1
       ` };
   const row = runner.rows?.[0];
@@ -172,77 +180,13 @@ async function assertEmployeeBelongsToDepartment(employeeEmail: string, departme
   }
 }
 
+// Phase 7.0/7.1: no DDL at request time. Everything this used to create
+// (departments, policy_scope_settings, blocked_* scope columns, the
+// policy_settings row) is in migrations/20261213_runtime_schema.sql; the
+// per-workspace keys are in 20261221/20261223. Re-creating the old global
+// blocked_* unique indexes here would break per-company block lists.
 async function initializeSecuritySchema(): Promise<void> {
-  await sql`CREATE EXTENSION IF NOT EXISTS pgcrypto`;
-
-  await sql`
-    CREATE TABLE IF NOT EXISTS departments (
-      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-      name TEXT NOT NULL UNIQUE,
-      description TEXT,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    )
-  `;
-  await sql`ALTER TABLE departments ADD COLUMN IF NOT EXISTS description TEXT`;
-  await sql`ALTER TABLE departments ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`;
-  await sql`ALTER TABLE departments ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`;
-
-  await sql`
-    CREATE TABLE IF NOT EXISTS policy_scope_settings (
-      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-      scope_type TEXT NOT NULL DEFAULT 'global',
-      department_id UUID NULL REFERENCES departments(id) ON DELETE CASCADE,
-      employee_email TEXT NULL,
-      block_websites BOOLEAN NULL,
-      block_apps BOOLEAN NULL,
-      show_warning BOOLEAN NULL,
-      kill_process BOOLEAN NULL,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    )
-  `;
-  await sql`ALTER TABLE policy_scope_settings ADD COLUMN IF NOT EXISTS department_id UUID NULL REFERENCES departments(id) ON DELETE CASCADE`;
-  await sql`ALTER TABLE policy_scope_settings ADD COLUMN IF NOT EXISTS employee_email TEXT NULL`;
-  await sql`ALTER TABLE policy_scope_settings ADD COLUMN IF NOT EXISTS block_websites BOOLEAN NULL`;
-  await sql`ALTER TABLE policy_scope_settings ADD COLUMN IF NOT EXISTS block_apps BOOLEAN NULL`;
-  await sql`ALTER TABLE policy_scope_settings ADD COLUMN IF NOT EXISTS show_warning BOOLEAN NULL`;
-  await sql`ALTER TABLE policy_scope_settings ADD COLUMN IF NOT EXISTS kill_process BOOLEAN NULL`;
-  await sql`ALTER TABLE policy_scope_settings ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`;
-  await sql`ALTER TABLE policy_scope_settings ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`;
-
-  await sql`ALTER TABLE blocked_applications ADD COLUMN IF NOT EXISTS scope_type TEXT NOT NULL DEFAULT 'global'`;
-  await sql`ALTER TABLE blocked_applications ADD COLUMN IF NOT EXISTS department_id UUID NULL REFERENCES departments(id) ON DELETE CASCADE`;
-  await sql`ALTER TABLE blocked_applications ADD COLUMN IF NOT EXISTS employee_email TEXT NULL`;
-  await sql`ALTER TABLE blocked_websites ADD COLUMN IF NOT EXISTS scope_type TEXT NOT NULL DEFAULT 'global'`;
-  await sql`ALTER TABLE blocked_websites ADD COLUMN IF NOT EXISTS department_id UUID NULL REFERENCES departments(id) ON DELETE CASCADE`;
-  await sql`ALTER TABLE blocked_websites ADD COLUMN IF NOT EXISTS employee_email TEXT NULL`;
-  await sql`ALTER TABLE blocked_websites DROP CONSTRAINT IF EXISTS blocked_websites_domain_key`;
-  await sql`ALTER TABLE blocked_applications DROP CONSTRAINT IF EXISTS blocked_applications_process_name_key`;
-  await sql`
-    CREATE UNIQUE INDEX IF NOT EXISTS blocked_websites_scope_domain_key
-    ON blocked_websites (
-      scope_type,
-      COALESCE(department_id, '00000000-0000-0000-0000-000000000000'::uuid),
-      COALESCE(employee_email, ''),
-      domain
-    )
-  `;
-  await sql`
-    CREATE UNIQUE INDEX IF NOT EXISTS blocked_applications_scope_process_key
-    ON blocked_applications (
-      scope_type,
-      COALESCE(department_id, '00000000-0000-0000-0000-000000000000'::uuid),
-      COALESCE(employee_email, ''),
-      process_name
-    )
-  `;
-
-  await sql`
-    INSERT INTO policy_settings (id, block_websites, block_apps, show_warning, kill_process, updated_at)
-    SELECT 1, true, true, true, true, NOW()
-    WHERE NOT EXISTS (SELECT 1 FROM policy_settings WHERE id = 1)
-  `;
+  await checkRuntimeSchema();
 }
 
 export function ensureSecuritySchema(): Promise<void> {
@@ -262,6 +206,7 @@ export async function listDepartments(): Promise<DepartmentRecord[]> {
   const rows = await sql`
     SELECT id, name, description, created_at, updated_at
     FROM departments
+    WHERE workspace_id = ${wsId()}
     ORDER BY name ASC
   `;
   return (rows || []).map((row: any) => ({
@@ -278,8 +223,8 @@ export async function listPolicyEmployees(): Promise<PolicyEmployeeRecord[]> {
   const rows = await sql`
     SELECT p.id, p.full_name, p.email, p.department_id, d.name AS department_name
     FROM public.profiles p
-    LEFT JOIN departments d ON d.id = p.department_id
-    WHERE p.email IS NOT NULL AND p.role = 'employee'
+    LEFT JOIN departments d ON d.id = p.department_id AND d.workspace_id = p.workspace_id
+    WHERE p.workspace_id = ${wsId()} AND p.email IS NOT NULL AND p.role = 'employee'
     ORDER BY d.name ASC NULLS LAST, p.full_name ASC
   `;
   return (rows || []).map((row: any) => ({
@@ -294,8 +239,8 @@ export async function listPolicyEmployees(): Promise<PolicyEmployeeRecord[]> {
 export async function createDepartment(input: { name: string; description?: string | null }): Promise<DepartmentRecord> {
   await ensureSecuritySchema();
   const rows = await sql`
-    INSERT INTO departments (name, description)
-    VALUES (${String(input.name || '').trim()}, ${input.description ? String(input.description).trim() : null})
+    INSERT INTO departments (name, description, workspace_id)
+    VALUES (${String(input.name || '').trim()}, ${input.description ? String(input.description).trim() : null}, ${wsId()})
     RETURNING id, name, description, created_at, updated_at
   `;
   const row = rows?.[0];
@@ -310,7 +255,7 @@ export async function createDepartment(input: { name: string; description?: stri
 
 export async function updateDepartment(id: string, input: { name?: string; description?: string | null }): Promise<DepartmentRecord | null> {
   await ensureSecuritySchema();
-  const currentRows = await sql`SELECT id, name, description, created_at, updated_at FROM departments WHERE id = ${id} LIMIT 1`;
+  const currentRows = await sql`SELECT id, name, description, created_at, updated_at FROM departments WHERE id = ${id} AND workspace_id = ${wsId()} LIMIT 1`;
   const current = currentRows?.[0];
   if (!current) return null;
   const rows = await sql`
@@ -319,7 +264,7 @@ export async function updateDepartment(id: string, input: { name?: string; descr
       name = ${input.name !== undefined ? String(input.name).trim() : current.name},
       description = ${input.description !== undefined ? (input.description ? String(input.description).trim() : null) : current.description},
       updated_at = NOW()
-    WHERE id = ${id}
+    WHERE id = ${id} AND workspace_id = ${wsId()}
     RETURNING id, name, description, created_at, updated_at
   `;
   const row = rows?.[0];
@@ -335,7 +280,7 @@ export async function updateDepartment(id: string, input: { name?: string; descr
 
 export async function deleteDepartment(id: string): Promise<boolean> {
   await ensureSecuritySchema();
-  const rows = await sql`DELETE FROM departments WHERE id = ${id} RETURNING id`;
+  const rows = await sql`DELETE FROM departments WHERE id = ${id} AND workspace_id = ${wsId()} RETURNING id`;
   return Boolean(rows?.[0]);
 }
 
@@ -344,7 +289,7 @@ export async function getPolicySettings(): Promise<PolicySettings> {
   const rows = await sql`
     SELECT block_websites, block_apps, show_warning, kill_process, updated_at
     FROM policy_settings
-    WHERE id = 1
+    WHERE workspace_id = ${wsId()}
     LIMIT 1
   `;
   const row = rows?.[0];
@@ -368,9 +313,12 @@ export async function updatePolicySettings(input: Partial<PolicySettings>): Prom
   };
 
   await sql`
-    INSERT INTO policy_settings (id, block_websites, block_apps, show_warning, kill_process, updated_at)
-    VALUES (1, ${next.blockWebsites}, ${next.blockApps}, ${next.showWarning}, ${next.killProcess}, NOW())
-    ON CONFLICT (id) DO UPDATE SET
+    INSERT INTO policy_settings (id, block_websites, block_apps, show_warning, kill_process, updated_at, workspace_id)
+    VALUES (
+      CASE WHEN ${wsId()}::uuid = '00000000-0000-0000-0000-000000000001'::uuid THEN 1 END,
+      ${next.blockWebsites}, ${next.blockApps}, ${next.showWarning}, ${next.killProcess}, NOW(), ${wsId()}
+    )
+    ON CONFLICT (workspace_id) DO UPDATE SET
       block_websites = EXCLUDED.block_websites,
       block_apps = EXCLUDED.block_apps,
       show_warning = EXCLUDED.show_warning,
@@ -386,7 +334,8 @@ export async function listPolicyScopeSettings(): Promise<PolicyScopeSettingsReco
   const rows = await sql`
     SELECT pss.*, d.name AS department_name
     FROM policy_scope_settings pss
-    LEFT JOIN departments d ON d.id = pss.department_id
+    LEFT JOIN departments d ON d.id = pss.department_id AND d.workspace_id = pss.workspace_id
+    WHERE pss.workspace_id = ${wsId()}
     ORDER BY
       CASE pss.scope_type WHEN 'global' THEN 0 WHEN 'department' THEN 1 ELSE 2 END,
       d.name ASC NULLS LAST,
@@ -414,6 +363,7 @@ export async function savePolicyScopeSettings(input: {
   if (scopeType === 'department' && !departmentId) throw new Error('Department is required for department policy overrides');
   if (scopeType === 'employee' && !departmentId) throw new Error('Department is required for employee policy overrides');
   if (scopeType === 'employee' && !employeeEmail) throw new Error('Employee email is required for employee policy overrides');
+  await assertDepartmentInWorkspace(departmentId);
   if (scopeType === 'employee' && departmentId && employeeEmail) {
     await assertEmployeeBelongsToDepartment(employeeEmail, departmentId);
   }
@@ -434,7 +384,7 @@ export async function savePolicyScopeSettings(input: {
            show_warning = $7,
            kill_process = $8,
            updated_at = NOW()
-         WHERE id = $1
+         WHERE id = $1 AND workspace_id = $9
          RETURNING id, scope_type, department_id, employee_email, block_websites, block_apps, show_warning, kill_process, updated_at`,
         [
           input.id,
@@ -445,28 +395,30 @@ export async function savePolicyScopeSettings(input: {
           input.blockApps ?? null,
           input.showWarning ?? null,
           input.killProcess ?? null,
+          wsId(),
         ]
       );
       const row = result.rows?.[0];
       if (!row) throw new Error('Policy override not found');
       const dept = row.department_id
-        ? (await client.query(`SELECT name FROM departments WHERE id = $1 LIMIT 1`, [row.department_id])).rows?.[0]
+        ? (await client.query(`SELECT name FROM departments WHERE id = $1 AND workspace_id = $2 LIMIT 1`, [row.department_id, wsId()])).rows?.[0]
         : null;
       return mapPolicyScopeRow({ ...row, department_name: dept?.name ?? null });
     }
 
     await client.query(
       `DELETE FROM policy_scope_settings
-       WHERE scope_type = $1
+       WHERE workspace_id = $4
+         AND scope_type = $1
          AND COALESCE(department_id::text, '') = COALESCE($2::text, '')
          AND COALESCE(employee_email, '') = COALESCE($3, '')`,
-      [scopeType, departmentId, employeeEmail]
+      [scopeType, departmentId, employeeEmail, wsId()]
     );
 
     const result = await client.query(
       `INSERT INTO policy_scope_settings
-         (scope_type, department_id, employee_email, block_websites, block_apps, show_warning, kill_process)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
+         (scope_type, department_id, employee_email, block_websites, block_apps, show_warning, kill_process, workspace_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
        RETURNING id, scope_type, department_id, employee_email, block_websites, block_apps, show_warning, kill_process, updated_at`,
       [
         scopeType,
@@ -476,11 +428,12 @@ export async function savePolicyScopeSettings(input: {
         input.blockApps ?? null,
         input.showWarning ?? null,
         input.killProcess ?? null,
+        wsId(),
       ]
     );
     const row = result.rows?.[0];
     const dept = row.department_id
-      ? (await client.query(`SELECT name FROM departments WHERE id = $1 LIMIT 1`, [row.department_id])).rows?.[0]
+      ? (await client.query(`SELECT name FROM departments WHERE id = $1 AND workspace_id = $2 LIMIT 1`, [row.department_id, wsId()])).rows?.[0]
       : null;
     return mapPolicyScopeRow({ ...row, department_name: dept?.name ?? null });
   });
@@ -488,7 +441,7 @@ export async function savePolicyScopeSettings(input: {
 
 export async function deletePolicyScopeSettings(id: string): Promise<boolean> {
   await ensureSecuritySchema();
-  const rows = await sql`DELETE FROM policy_scope_settings WHERE id = ${id} RETURNING id`;
+  const rows = await sql`DELETE FROM policy_scope_settings WHERE id = ${id} AND workspace_id = ${wsId()} RETURNING id`;
   return Boolean(rows?.[0]);
 }
 
@@ -504,9 +457,10 @@ export async function getEffectivePolicyForEmployee(input: {
   const rows = await sql`
     SELECT *
     FROM policy_scope_settings
-    WHERE
+    WHERE workspace_id = ${wsId()} AND (
       (scope_type = 'department' AND department_id = ${input.departmentId || null})
       OR (scope_type = 'employee' AND employee_email = ${employeeEmail} AND department_id = ${input.departmentId || null})
+    )
     ORDER BY
       CASE scope_type WHEN 'department' THEN 0 ELSE 1 END,
       updated_at DESC
@@ -526,7 +480,8 @@ export async function listBlockedApps(includeDisabled = false): Promise<BlockedA
   const rows = await sql`
     SELECT ba.*, d.name AS department_name
     FROM blocked_applications ba
-    LEFT JOIN departments d ON d.id = ba.department_id
+    LEFT JOIN departments d ON d.id = ba.department_id AND d.workspace_id = ba.workspace_id
+    WHERE ba.workspace_id = ${wsId()}
     ORDER BY ba.display_name ASC
   `;
   const items = (rows || []).map(mapBlockedAppRow);
@@ -539,8 +494,8 @@ export async function listEffectiveBlockedApps(input: { departmentId?: string | 
   const rows = await sql`
     SELECT ba.*, d.name AS department_name
     FROM blocked_applications ba
-    LEFT JOIN departments d ON d.id = ba.department_id
-    WHERE ba.enabled = TRUE
+    LEFT JOIN departments d ON d.id = ba.department_id AND d.workspace_id = ba.workspace_id
+    WHERE ba.workspace_id = ${wsId()} AND ba.enabled = TRUE
       AND (
         ba.scope_type = 'global'
         OR (ba.scope_type = 'department' AND ba.department_id = ${input.departmentId || null})
@@ -567,9 +522,10 @@ export async function createBlockedApp(input: {
   if (scopeType === 'department' && !departmentId) throw new Error('Department is required for department application policies');
   if (scopeType === 'employee' && !departmentId) throw new Error('Department is required for employee application policies');
   if (scopeType === 'employee' && !employeeEmail) throw new Error('Employee email is required for employee application policies');
+  await assertDepartmentInWorkspace(departmentId);
   if (scopeType === 'employee' && departmentId && employeeEmail) await assertEmployeeBelongsToDepartment(employeeEmail, departmentId);
   const rows = await sql`
-    INSERT INTO blocked_applications (display_name, process_name, reason, enabled, scope_type, department_id, employee_email)
+    INSERT INTO blocked_applications (display_name, process_name, reason, enabled, scope_type, department_id, employee_email, workspace_id)
     VALUES (
       ${input.displayName},
       ${input.processName},
@@ -577,7 +533,8 @@ export async function createBlockedApp(input: {
       ${input.enabled ?? true},
       ${scopeType},
       ${departmentId},
-      ${employeeEmail}
+      ${employeeEmail},
+      ${wsId()}
     )
     RETURNING id, display_name, process_name, reason, enabled, scope_type, department_id, employee_email, created_at
   `;
@@ -598,7 +555,7 @@ export async function updateBlockedApp(
   }>
 ): Promise<BlockedAppRecord | null> {
   await ensureSecuritySchema();
-  const currentRows = await sql`SELECT * FROM blocked_applications WHERE id = ${id} LIMIT 1`;
+  const currentRows = await sql`SELECT * FROM blocked_applications WHERE id = ${id} AND workspace_id = ${wsId()} LIMIT 1`;
   const current = currentRows?.[0];
   if (!current) return null;
 
@@ -616,6 +573,7 @@ export async function updateBlockedApp(
   if (scopeType === 'department' && !departmentId) throw new Error('Department is required for department application policies');
   if (scopeType === 'employee' && !departmentId) throw new Error('Department is required for employee application policies');
   if (scopeType === 'employee' && !employeeEmail) throw new Error('Employee email is required for employee application policies');
+  await assertDepartmentInWorkspace(departmentId);
   if (scopeType === 'employee' && departmentId && employeeEmail) await assertEmployeeBelongsToDepartment(employeeEmail, departmentId);
 
   const rows = await sql`
@@ -628,18 +586,18 @@ export async function updateBlockedApp(
       scope_type = ${scopeType},
       department_id = ${departmentId},
       employee_email = ${employeeEmail}
-    WHERE id = ${id}
+    WHERE id = ${id} AND workspace_id = ${wsId()}
     RETURNING id, display_name, process_name, reason, enabled, scope_type, department_id, employee_email, created_at
   `;
   const row = rows?.[0];
   if (!row) return null;
-  const dept = row.department_id ? (await sql`SELECT name FROM departments WHERE id = ${row.department_id} LIMIT 1`)?.[0] : null;
+  const dept = row.department_id ? (await sql`SELECT name FROM departments WHERE id = ${row.department_id} AND workspace_id = ${wsId()} LIMIT 1`)?.[0] : null;
   return mapBlockedAppRow({ ...row, department_name: dept?.name ?? null });
 }
 
 export async function deleteBlockedApp(id: string): Promise<boolean> {
   await ensureSecuritySchema();
-  const rows = await sql`DELETE FROM blocked_applications WHERE id = ${id} RETURNING id`;
+  const rows = await sql`DELETE FROM blocked_applications WHERE id = ${id} AND workspace_id = ${wsId()} RETURNING id`;
   return Boolean(rows?.[0]);
 }
 
@@ -648,7 +606,8 @@ export async function listBlockedWebsites(includeDisabled = false): Promise<Bloc
   const rows = await sql`
     SELECT bw.*, d.name AS department_name
     FROM blocked_websites bw
-    LEFT JOIN departments d ON d.id = bw.department_id
+    LEFT JOIN departments d ON d.id = bw.department_id AND d.workspace_id = bw.workspace_id
+    WHERE bw.workspace_id = ${wsId()}
     ORDER BY bw.domain ASC
   `;
   const items = (rows || []).map(mapBlockedWebsiteRow);
@@ -661,8 +620,8 @@ export async function listEffectiveBlockedWebsites(input: { departmentId?: strin
   const rows = await sql`
     SELECT bw.*, d.name AS department_name
     FROM blocked_websites bw
-    LEFT JOIN departments d ON d.id = bw.department_id
-    WHERE bw.enabled = TRUE
+    LEFT JOIN departments d ON d.id = bw.department_id AND d.workspace_id = bw.workspace_id
+    WHERE bw.workspace_id = ${wsId()} AND bw.enabled = TRUE
       AND (
         bw.scope_type = 'global'
         OR (bw.scope_type = 'department' AND bw.department_id = ${input.departmentId || null})
@@ -688,10 +647,11 @@ export async function createBlockedWebsite(input: {
   if (scopeType === 'department' && !departmentId) throw new Error('Department is required for department website policies');
   if (scopeType === 'employee' && !departmentId) throw new Error('Department is required for employee website policies');
   if (scopeType === 'employee' && !employeeEmail) throw new Error('Employee email is required for employee website policies');
+  await assertDepartmentInWorkspace(departmentId);
   if (scopeType === 'employee' && departmentId && employeeEmail) await assertEmployeeBelongsToDepartment(employeeEmail, departmentId);
   const rows = await sql`
-    INSERT INTO blocked_websites (domain, reason, enabled, scope_type, department_id, employee_email)
-    VALUES (${input.domain}, ${input.reason || null}, ${input.enabled ?? true}, ${scopeType}, ${departmentId}, ${employeeEmail})
+    INSERT INTO blocked_websites (domain, reason, enabled, scope_type, department_id, employee_email, workspace_id)
+    VALUES (${input.domain}, ${input.reason || null}, ${input.enabled ?? true}, ${scopeType}, ${departmentId}, ${employeeEmail}, ${wsId()})
     RETURNING id, domain, reason, enabled, scope_type, department_id, employee_email, created_at
   `;
   const row = rows?.[0];
@@ -703,7 +663,7 @@ export async function updateBlockedWebsite(
   input: Partial<{ domain: string; reason: string | null; enabled: boolean; scopeType: PolicyScopeType; departmentId: string | null; employeeEmail: string | null }>
 ): Promise<BlockedWebsiteRecord | null> {
   await ensureSecuritySchema();
-  const currentRows = await sql`SELECT * FROM blocked_websites WHERE id = ${id} LIMIT 1`;
+  const currentRows = await sql`SELECT * FROM blocked_websites WHERE id = ${id} AND workspace_id = ${wsId()} LIMIT 1`;
   const current = currentRows?.[0];
   if (!current) return null;
 
@@ -721,6 +681,7 @@ export async function updateBlockedWebsite(
   if (scopeType === 'department' && !departmentId) throw new Error('Department is required for department website policies');
   if (scopeType === 'employee' && !departmentId) throw new Error('Department is required for employee website policies');
   if (scopeType === 'employee' && !employeeEmail) throw new Error('Employee email is required for employee website policies');
+  await assertDepartmentInWorkspace(departmentId);
   if (scopeType === 'employee' && departmentId && employeeEmail) await assertEmployeeBelongsToDepartment(employeeEmail, departmentId);
 
   const rows = await sql`
@@ -732,26 +693,26 @@ export async function updateBlockedWebsite(
       scope_type = ${scopeType},
       department_id = ${departmentId},
       employee_email = ${employeeEmail}
-    WHERE id = ${id}
+    WHERE id = ${id} AND workspace_id = ${wsId()}
     RETURNING id, domain, reason, enabled, scope_type, department_id, employee_email, created_at
   `;
   const row = rows?.[0];
   if (!row) return null;
-  const dept = row.department_id ? (await sql`SELECT name FROM departments WHERE id = ${row.department_id} LIMIT 1`)?.[0] : null;
+  const dept = row.department_id ? (await sql`SELECT name FROM departments WHERE id = ${row.department_id} AND workspace_id = ${wsId()} LIMIT 1`)?.[0] : null;
   return mapBlockedWebsiteRow({ ...row, department_name: dept?.name ?? null });
 }
 
 export async function deleteBlockedWebsite(id: string): Promise<boolean> {
   await ensureSecuritySchema();
-  const rows = await sql`DELETE FROM blocked_websites WHERE id = ${id} RETURNING id`;
+  const rows = await sql`DELETE FROM blocked_websites WHERE id = ${id} AND workspace_id = ${wsId()} RETURNING id`;
   return Boolean(rows?.[0]);
 }
 
 export async function createSecurityEvent(input: { employeeId: string | null; computerName: string | null; eventType: string; value: string | null; actionTaken: string | null }): Promise<SecurityEventRecord> {
   await ensureSecuritySchema();
   const rows = await sql`
-    INSERT INTO security_events (employee_id, computer_name, type, target, action, details)
-    VALUES (${input.employeeId}, ${input.computerName}, ${input.eventType}, ${input.value}, ${input.actionTaken}, ${null})
+    INSERT INTO security_events (employee_id, computer_name, type, target, action, details, workspace_id)
+    VALUES (${input.employeeId}, ${input.computerName}, ${input.eventType}, ${input.value}, ${input.actionTaken}, ${null}, ${wsId()})
     RETURNING id, employee_id, computer_name, type, target, action, details, created_at
   `;
   const row = rows?.[0];
@@ -774,8 +735,8 @@ export async function listSecurityEventsPage(options: SecurityEventFilters & { l
   const offset = Math.max(0, Math.floor(Number(options.offset) || 0));
 
   // Filter in SQL so every matching row is reachable, not just the newest page.
-  const values: any[] = [];
-  const filters: string[] = [];
+  const values: any[] = [wsId()];
+  const filters: string[] = ['se.workspace_id = $1'];
   if (options.employeeId) {
     values.push(options.employeeId);
     filters.push(`se.employee_id = $${values.length}`);
@@ -806,8 +767,8 @@ export async function listSecurityEventsPage(options: SecurityEventFilters & { l
       p.full_name AS employee_name,
       COUNT(*) OVER()::int AS total_count
     FROM security_events se
-    LEFT JOIN public.profiles p ON p.id = se.employee_id
-    ${filters.length ? `WHERE ${filters.join(' AND ')}` : ''}
+    LEFT JOIN public.profiles p ON p.id = se.employee_id AND p.workspace_id = se.workspace_id
+    WHERE ${filters.join(' AND ')} -- always includes se.workspace_id
     ORDER BY se.created_at DESC, se.id DESC
     LIMIT $${values.length - 1} OFFSET $${values.length}
   `, values);
@@ -819,8 +780,8 @@ export async function listSecurityEventsPage(options: SecurityEventFilters & { l
     const [countRow] = await queryRows(`
       SELECT COUNT(*)::int AS total
       FROM security_events se
-      LEFT JOIN public.profiles p ON p.id = se.employee_id
-      ${filters.length ? `WHERE ${filters.join(' AND ')}` : ''}
+      LEFT JOIN public.profiles p ON p.id = se.employee_id AND p.workspace_id = se.workspace_id
+      WHERE ${filters.join(' AND ')} -- always includes se.workspace_id
     `, countValues);
     total = countRow?.total ?? 0;
   }

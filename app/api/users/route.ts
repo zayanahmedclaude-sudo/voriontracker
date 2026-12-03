@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server';
-import { sql } from '@/lib/db';
+import { sql, wsId } from '@/lib/db';
 import { requireAuth, ok, err, getErrorMessage } from '@/lib/api';
 import { hashPassword } from '@/lib/password';
 import {
@@ -25,14 +25,16 @@ import {
   UserServiceError,
 } from '@/lib/user';
 import { cached, invalidatesCache } from '@/lib/cache';
+import { getClientShiftLabel } from '@/lib/shifts';
+import { tenantRoute } from '@/lib/tenant-context';
 
 const USERS_CACHE_SECONDS = 120;
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
-export async function GET(req: NextRequest) {
-  const user = requireAuth(req);
+export const GET = tenantRoute(async function GET(req: NextRequest) {
+  const user = await requireAuth(req);
   if ('status' in user) return user;
   await ensureRoleFeatureSchema();
 
@@ -67,9 +69,10 @@ export async function GET(req: NextRequest) {
         ca.shift_type AS assignment_shift_type,
         employee.full_name AS assigned_employee_name
       FROM public.profiles p
-      LEFT JOIN departments d ON d.id = p.department_id
-      LEFT JOIN client_assignments ca ON ca.client_id = p.id
-      LEFT JOIN public.profiles employee ON employee.id = ca.employee_id
+      LEFT JOIN departments d ON d.id = p.department_id AND d.workspace_id = p.workspace_id
+      LEFT JOIN client_assignments ca ON ca.client_id = p.id AND ca.workspace_id = p.workspace_id
+      LEFT JOIN public.profiles employee ON employee.id = ca.employee_id AND employee.workspace_id = p.workspace_id
+      WHERE p.workspace_id = ${wsId()}
       ORDER BY p.full_name
     `;
   } else if (scope !== 'monitor') {
@@ -90,7 +93,7 @@ export async function GET(req: NextRequest) {
         p.password_hash,
         p.reset_token
       FROM public.profiles p
-      WHERE p.role = ANY(${AGENT_TRACKED_ROLES})
+      WHERE p.workspace_id = ${wsId()} AND p.role = ANY(${AGENT_TRACKED_ROLES})
       ORDER BY p.full_name
     `;
   }
@@ -98,21 +101,48 @@ export async function GET(req: NextRequest) {
   // Never send credential material to the client; status is derived server-side.
   const stripSecrets = ({ password_hash, reset_token, ...safe }: any) => safe;
 
+  // Each person's time zone (confirmed, detected by the desktop app, and their
+  // team's). Read separately so the list still loads before the shift
+  // time-zone migration is applied.
+  const zones = new Map<string, any>();
+  try {
+    const ids = rows.map((row: any) => String(row.id));
+    if (ids.length) {
+      const zoneRows = await sql`
+        SELECT p.id::text AS id, p.time_zone, p.detected_time_zone, p.detected_time_zone_since, d.time_zone AS team_time_zone
+        FROM public.profiles p
+        LEFT JOIN departments d ON d.id = p.department_id AND d.workspace_id = p.workspace_id
+        WHERE p.workspace_id = ${wsId()} AND p.id::text = ANY(${ids})
+      `;
+      for (const z of zoneRows as any[]) zones.set(z.id, z);
+    }
+  } catch { /* columns not there yet */ }
+  const withZone = (row: any) => {
+    const z = zones.get(String(row.id));
+    return {
+      ...row,
+      time_zone: z?.time_zone ?? null,
+      detected_time_zone: z?.detected_time_zone ?? null,
+      detected_time_zone_since: z?.detected_time_zone_since ?? null,
+      team_time_zone: z?.team_time_zone ?? null,
+    };
+  };
+
   try {
     return rows.map((row: any) => ({
-      ...stripSecrets(row),
+      ...withZone(stripSecrets(row)),
       role: normalizeRole(row.role),
       status: deriveStatusFromAuthUser(row),
     }));
   } catch (e) {
     console.error('[users:GET] Failed to derive user status, returning Unknown', e);
-    return rows.map((row: any) => ({ ...stripSecrets(row), status: 'Unknown' }));
+    return rows.map((row: any) => ({ ...withZone(stripSecrets(row)), status: 'Unknown' }));
   }
   }));
-}
+});
 
 async function postHandler(req: NextRequest) {
-  const authUser = requireAuth(req);
+  const authUser = await requireAuth(req);
   if ('status' in authUser) return authUser;
   if (!canManageUsers(normalizeRole(authUser.role))) return err('Forbidden', 403);
   await ensureRoleFeatureSchema();
@@ -155,7 +185,7 @@ async function postHandler(req: NextRequest) {
   }
 
   if (normalizedRole === 'superadmin') {
-    const existingSuperAdmins = await sql`SELECT id FROM public.profiles WHERE role = 'superadmin' LIMIT 2`;
+    const existingSuperAdmins = await sql`SELECT id FROM public.profiles WHERE workspace_id = ${wsId()} AND role = 'superadmin' LIMIT 2`;
     if (existingSuperAdmins.length >= 2) {
       return err('Only two super admin accounts are allowed.', 403);
     }
@@ -206,7 +236,7 @@ async function postHandler(req: NextRequest) {
 }
 
 async function deleteHandler(req: NextRequest) {
-  const authUser = requireAuth(req);
+  const authUser = await requireAuth(req);
   if ('status' in authUser) return authUser;
   if (!canDeleteRecords(normalizeRole(authUser.role))) return err('Forbidden', 403);
 
@@ -214,7 +244,8 @@ async function deleteHandler(req: NextRequest) {
   if (!id) return err('User id is required', 400);
   if (authUser.sub === id) return err('You cannot delete your own account.', 403);
 
-  const [targetUser] = await sql`SELECT role FROM public.profiles WHERE id = ${id} LIMIT 1`;
+  const [targetUser] = await sql`SELECT role FROM public.profiles WHERE id = ${id} AND workspace_id = ${wsId()} LIMIT 1`;
+  if (!targetUser) return err('User not found', 404);
   if (normalizeRole(targetUser?.role) === 'superadmin') {
     return err('The super admin account cannot be deleted.', 403);
   }
@@ -230,7 +261,7 @@ async function deleteHandler(req: NextRequest) {
 }
 
 async function patchHandler(req: NextRequest) {
-  const authUser = requireAuth(req);
+  const authUser = await requireAuth(req);
   if ('status' in authUser) return authUser;
   const actorRole = normalizeRole(authUser.role);
   await ensureRoleFeatureSchema();
@@ -257,13 +288,17 @@ async function patchHandler(req: NextRequest) {
   const isSelf = authUser.sub === id;
   if (!isAdmin && !isSelf) return err('Forbidden', 403);
 
+  // Phase 7.1: the target must be in the caller's workspace (404 otherwise).
+  const [targetInWorkspace] = await sql`SELECT id FROM public.profiles WHERE id = ${id} AND workspace_id = ${wsId()} LIMIT 1`;
+  if (!targetInWorkspace) return err('User not found', 404);
+
   if (actorRole === 'admin') {
-    const [targetUser] = await sql`SELECT role FROM public.profiles WHERE id = ${id} LIMIT 1`;
+    const [targetUser] = await sql`SELECT role FROM public.profiles WHERE id = ${id} AND workspace_id = ${wsId()} LIMIT 1`;
     if (normalizeRole(targetUser?.role) === 'superadmin') return err('Admins cannot modify a super admin account.', 403);
   }
 
   if (actorRole === 'hr') {
-    const [targetUser] = await sql`SELECT role FROM public.profiles WHERE id = ${id} LIMIT 1`;
+    const [targetUser] = await sql`SELECT role FROM public.profiles WHERE id = ${id} AND workspace_id = ${wsId()} LIMIT 1`;
     if (isHrRestrictedRole(normalizeRole(targetUser?.role))) {
       return err('HR cannot modify super admin, admin, or executive accounts.', 403);
     }
@@ -282,7 +317,7 @@ async function patchHandler(req: NextRequest) {
       return err('HR cannot assign super admin, admin, or executive roles.', 403);
     }
     if (nextRole === 'superadmin') {
-      const existingSuperAdmins = await sql`SELECT id FROM public.profiles WHERE role = 'superadmin' AND id != ${id} LIMIT 2`;
+      const existingSuperAdmins = await sql`SELECT id FROM public.profiles WHERE workspace_id = ${wsId()} AND role = 'superadmin' AND id != ${id} LIMIT 2`;
       if (existingSuperAdmins.length >= 2) {
         return err('Only two super admin accounts are allowed.', 403);
       }
@@ -310,7 +345,7 @@ async function patchHandler(req: NextRequest) {
   const currentUserRows = await sql`
     SELECT role, department_id, employment_type, account_status, password_hash
     FROM public.profiles
-    WHERE id = ${id}
+    WHERE id = ${id} AND workspace_id = ${wsId()}
     LIMIT 1
   `;
   const currentUser = currentUserRows?.[0];
@@ -336,6 +371,7 @@ async function patchHandler(req: NextRequest) {
   }
 
   if (email !== undefined) {
+    // tenant-sql: global (email is unique across workspaces, D2)
     const existingEmailRows = await sql`
       SELECT id
       FROM public.profiles
@@ -384,20 +420,20 @@ async function patchHandler(req: NextRequest) {
         employment_type = ${resolvedEmploymentTypeForUpdate},
         account_status = ${finalAccountStatus},
         updated_at = NOW()
-      WHERE id = ${id}
+      WHERE id = ${id} AND workspace_id = ${wsId()}
     `;
 
     const resolvedRole = nextRole !== undefined
       ? nextRole
-      : normalizeRole((await sql`SELECT role FROM public.profiles WHERE id = ${id} LIMIT 1`)[0]?.role);
+      : normalizeRole((await sql`SELECT role FROM public.profiles WHERE id = ${id} AND workspace_id = ${wsId()} LIMIT 1`)[0]?.role);
 
     if (resolvedRole !== 'client') {
-      await sql`DELETE FROM client_assignments WHERE client_id = ${id}`;
+      await sql`DELETE FROM client_assignments WHERE client_id = ${id} AND workspace_id = ${wsId()}`;
     } else if (safeAssignedEmployeeId !== undefined || safeAssignmentShiftType !== undefined || nextRole === 'client') {
       const currentAssignmentRows = await sql`
         SELECT employee_id, shift_type
         FROM client_assignments
-        WHERE client_id = ${id}
+        WHERE client_id = ${id} AND workspace_id = ${wsId()}
         LIMIT 1
       `;
       const currentAssignment = currentAssignmentRows[0];
@@ -410,7 +446,7 @@ async function patchHandler(req: NextRequest) {
         const [employeeRow] = await sql`
           SELECT full_name, role
           FROM public.profiles
-          WHERE id = ${nextAssignedEmployeeId}
+          WHERE id = ${nextAssignedEmployeeId} AND workspace_id = ${wsId()}
           LIMIT 1
         `;
         if (!employeeRow || normalizeRole(employeeRow.role) !== 'employee') {
@@ -424,6 +460,7 @@ async function patchHandler(req: NextRequest) {
           JOIN public.profiles employee ON employee.id = ca.employee_id
           WHERE ca.employee_id = ${nextAssignedEmployeeId}
             AND ca.client_id <> ${id}
+            AND ca.workspace_id = ${wsId()}
         `;
 
         const conflictingAssignment = conflictRows.find((row: any) => {
@@ -433,23 +470,19 @@ async function patchHandler(req: NextRequest) {
 
         if (conflictingAssignment) {
           const existingShift = normalizeShiftType(conflictingAssignment.shift_type);
-          const label = existingShift === 'first_half'
-            ? 'First Half (20:00-00:00 PKT)'
-            : existingShift === 'second_half'
-            ? 'Second Half (01:00-05:00 PKT)'
-            : 'Full Time (20:00-00:00 & 01:00-05:00 PKT)';
-          return err(`${conflictingAssignment.employee_name} is already assigned to ${conflictingAssignment.client_name} for ${label}.`, 409);
+          const label = getClientShiftLabel(existingShift).toLowerCase();
+          return err(`${conflictingAssignment.employee_name} is already assigned to ${conflictingAssignment.client_name} for the ${label}.`, 409);
         }
 
-        await sql`DELETE FROM client_assignments WHERE client_id = ${id}`;
+        await sql`DELETE FROM client_assignments WHERE client_id = ${id} AND workspace_id = ${wsId()}`;
         await sql`
-          INSERT INTO client_assignments (client_id, employee_id, shift_type)
-          VALUES (${id}, ${nextAssignedEmployeeId}, ${nextAssignmentShift})
+          INSERT INTO client_assignments (client_id, employee_id, shift_type, workspace_id)
+          VALUES (${id}, ${nextAssignedEmployeeId}, ${nextAssignmentShift}, ${wsId()})
           ON CONFLICT (client_id, employee_id)
           DO UPDATE SET shift_type = EXCLUDED.shift_type, created_at = NOW()
         `;
       } else {
-        await sql`DELETE FROM client_assignments WHERE client_id = ${id}`;
+        await sql`DELETE FROM client_assignments WHERE client_id = ${id} AND workspace_id = ${wsId()}`;
       }
     }
   } catch (e: any) {
@@ -463,6 +496,6 @@ async function patchHandler(req: NextRequest) {
 }
 
 // Users and departments feed the cached user lists; clear them after writes.
-export const POST = invalidatesCache(['users'], postHandler);
-export const DELETE = invalidatesCache(['users'], deleteHandler);
-export const PATCH = invalidatesCache(['users'], patchHandler);
+export const POST = tenantRoute(invalidatesCache(['users'], postHandler));
+export const DELETE = tenantRoute(invalidatesCache(['users'], deleteHandler));
+export const PATCH = tenantRoute(invalidatesCache(['users'], patchHandler));

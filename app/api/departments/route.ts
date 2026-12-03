@@ -3,9 +3,10 @@ import { requireAuth, ok, err } from '@/lib/api';
 import { canManageUsers, canMonitorAll, normalizeRole } from '@/lib/roles';
 import { createDepartment, deleteDepartment, listDepartments, updateDepartment } from '@/lib/security';
 import { invalidatesCache } from '@/lib/cache';
+import { tenantRoute } from '@/lib/tenant-context';
 
-export async function GET(req: NextRequest) {
-  const user = requireAuth(req);
+export const GET = tenantRoute(async function GET(req: NextRequest) {
+  const user = await requireAuth(req);
   if ('status' in user) return user;
 
   const role = normalizeRole(user.role);
@@ -17,10 +18,10 @@ export async function GET(req: NextRequest) {
     console.error('GET /api/departments error:', e?.message || e);
     return err(e?.message || 'Internal server error', 500);
   }
-}
+});
 
 async function postHandler(req: NextRequest) {
-  const user = requireAuth(req);
+  const user = await requireAuth(req);
   if ('status' in user) return user;
   if (!canManageUsers(normalizeRole(user.role))) return err('Forbidden', 403);
 
@@ -39,7 +40,7 @@ async function postHandler(req: NextRequest) {
 }
 
 async function patchHandler(req: NextRequest) {
-  const user = requireAuth(req);
+  const user = await requireAuth(req);
   if ('status' in user) return user;
   if (!canManageUsers(normalizeRole(user.role))) return err('Forbidden', 403);
 
@@ -59,7 +60,7 @@ async function patchHandler(req: NextRequest) {
 }
 
 async function deleteHandler(req: NextRequest) {
-  const user = requireAuth(req);
+  const user = await requireAuth(req);
   if ('status' in user) return user;
   if (normalizeRole(user.role) !== 'superadmin') return err('Forbidden', 403);
 
@@ -77,6 +78,6 @@ async function deleteHandler(req: NextRequest) {
 }
 
 // Users and departments feed the cached user lists; clear them after writes.
-export const POST = invalidatesCache(['users'], postHandler);
-export const PATCH = invalidatesCache(['users'], patchHandler);
-export const DELETE = invalidatesCache(['users'], deleteHandler);
+export const POST = tenantRoute(invalidatesCache(['users'], postHandler));
+export const PATCH = tenantRoute(invalidatesCache(['users'], patchHandler));
+export const DELETE = tenantRoute(invalidatesCache(['users'], deleteHandler));

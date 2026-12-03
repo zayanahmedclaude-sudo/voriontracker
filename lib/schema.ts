@@ -1,234 +1,164 @@
-import { getExistingColumns, queryRows, sql } from './db';
-import { ensureScreenshotR2Schema } from './screenshot-r2-schema';
+import { queryRows } from './db';
 
-let roleFeatureSchemaReady: Promise<void> | null = null;
-let profileSchemaReady: Promise<void> | null = null;
-let screenshotThumbnailSchemaReady: Promise<void> | null = null;
-let monitoringSchemaReady: Promise<void> | null = null;
+// Phase 7.0 M1: the app never runs DDL at request time. Every table, column
+// and index the ensure*Schema() helpers used to create now comes from
+// migrations/20261213_runtime_schema.sql (or earlier migrations). The helpers
+// keep their names and signatures so call sites don't change; they only run
+// one cached, read-only catalog check per process and log a warning when
+// something is missing. They never throw because of the schema.
 
-async function ensureProfileSchemaInternal() {
-  await sql`ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS shift_type TEXT NOT NULL DEFAULT 'full_time'`;
-  await sql`ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS employment_type TEXT`;
-  await sql`ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS account_status TEXT DEFAULT 'active'`;
-  await sql`ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS password_hash TEXT`;
-  await sql`ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS reset_token TEXT`;
-  await sql`ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS reset_token_expires_at TIMESTAMPTZ`;
-  await sql`UPDATE public.profiles SET account_status = 'active' WHERE account_status IS NULL`;
-  await sql`CREATE INDEX IF NOT EXISTS idx_profiles_reset_token ON public.profiles (reset_token) WHERE reset_token IS NOT NULL`;
-}
+const MIGRATION = '20261213_runtime_schema.sql';
 
-async function ensureScreenshotThumbnailSchemaInternal() {
-  await sql`ALTER TABLE screenshots ADD COLUMN IF NOT EXISTS thumbnail_url TEXT`;
-  await sql`ALTER TABLE screenshots ADD COLUMN IF NOT EXISTS storage_expired_at TIMESTAMPTZ`;
-  await ensureScreenshotR2Schema();
-  const columns = await getExistingColumns('screenshots', ['file_url', 'thumbnail_url', 'r2_key']);
-  if (columns.has('file_url')) {
-    await sql`ALTER TABLE screenshots ALTER COLUMN file_url DROP NOT NULL`;
+/** Columns the app needs, per table (a table counts as missing if none exist). */
+const REQUIRED_COLUMNS: Record<string, string[]> = {
+  profiles: ['shift_type', 'employment_type', 'account_status', 'password_hash', 'reset_token', 'reset_token_expires_at'],
+  departments: ['id', 'name', 'description', 'created_at', 'updated_at'],
+  screenshots: [
+    'file_url', 'thumbnail_url', 'storage_expired_at', 'device_registration_id', 'capture_context',
+    'capture_local_id', 'r2_key', 'device_captured_at', 'clock_skew_seconds',
+  ],
+  client_assignments: ['client_id', 'employee_id', 'shift_type', 'created_at'],
+  screenshot_flags: ['id', 'screenshot_id', 'flagged_screenshot_url', 'flagged_screenshot_name'],
+  devices: ['id', 'token_hash', 'device_name', 'assigned_employee_id', 'status', 'last_seen_at'],
+  pending_device_enrollments: ['id', 'device_name', 'requested_employee_name', 'public_key', 'status', 'expires_at'],
+  device_registrations: ['id', 'device_id', 'employee_id', 'is_company_device', 'last_seen_at'],
+  device_monitoring_acknowledgments: ['id', 'device_id', 'notice_text', 'notice_version'],
+  device_events: ['id', 'device_id', 'event_type', 'occurred_at', 'details'],
+  device_alerts: ['id', 'device_id', 'alert_type', 'detected_at', 'resolved_at'],
+  employee_status: ['pending_screenshots'],
+  timeline_preferences: ['user_id', 'preferences'],
+  timeline_employee_config: ['employee_id', 'schedule', 'geofence'],
+  timeline_events: ['id', 'employee_id', 'event_key', 'kind', 'metadata'],
+  timeline_locations: ['employee_id', 'latitude', 'longitude', 'within_bounds'],
+  timeline_exports: ['id', 'user_id', 'frequency', 'format', 'next_run', 'lease_until'],
+  timeline_notifications: ['id', 'user_id', 'event_key', 'dismissed', 'lease_until'],
+  export_access_logs: ['id', 'actor_user_id', 'export_type', 'details', 'created_at'],
+  live_view_requests: ['id', 'employee_id', 'attendance_id', 'requested_by', 'status', 'expires_at', 'last_viewer_at'],
+  policy_scope_settings: [
+    'id', 'scope_type', 'department_id', 'employee_email', 'block_websites', 'block_apps',
+    'show_warning', 'kill_process', 'created_at', 'updated_at',
+  ],
+  blocked_applications: ['scope_type', 'department_id', 'employee_email'],
+  blocked_websites: ['scope_type', 'department_id', 'employee_email'],
+  policy_settings: ['id', 'block_websites', 'block_apps', 'show_warning', 'kill_process'],
+};
+
+/** Columns that must allow NULL (checked only where the column exists). */
+const MUST_BE_NULLABLE: Record<string, string[]> = {
+  screenshots: ['employee_id', 'file_url', 'blob_url', 'blob_path'],
+};
+
+const REQUIRED_INDEXES = [
+  'idx_profiles_reset_token',
+  'idx_devices_status',
+  'idx_devices_employee',
+  'idx_pending_device_enrollments_status',
+  'idx_screenshots_device_time',
+  'idx_screenshots_employee_captured',
+  'idx_screenshots_capture_local_id_unique',
+  'idx_screenshots_r2_key_unique',
+  'idx_screenshots_retention_regular',
+  'idx_device_events_device_time',
+  'idx_device_alerts_device_time',
+  'idx_employee_status_updated_at',
+  'timeline_events_employee_at',
+  'export_access_logs_created_at_idx',
+  'live_view_requests_employee_status_idx',
+  'blocked_websites_scope_domain_key',
+  'blocked_applications_scope_process_key',
+];
+
+let runtimeSchemaChecked: Promise<void> | null = null;
+
+async function checkRuntimeSchemaInternal() {
+  const tables = Object.keys(REQUIRED_COLUMNS);
+  const rows = await queryRows(
+    `SELECT 'column' AS kind, table_name::text AS table_name, column_name::text AS name, is_nullable = 'YES' AS flag
+       FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = ANY($1::text[])
+     UNION ALL
+     SELECT 'index', NULL, c.relname::text, i.indisvalid
+       FROM pg_class c
+       JOIN pg_index i ON i.indexrelid = c.oid
+      WHERE c.relnamespace = 'public'::regnamespace AND c.relname = ANY($2::text[])`,
+    [tables, REQUIRED_INDEXES],
+  );
+
+  const columns = new Map<string, Map<string, boolean>>();
+  const indexes = new Map<string, boolean>();
+  for (const row of rows as any[]) {
+    if (row.kind === 'index') {
+      indexes.set(row.name, Boolean(row.flag));
+      continue;
+    }
+    if (!columns.has(row.table_name)) columns.set(row.table_name, new Map());
+    columns.get(row.table_name)!.set(row.name, Boolean(row.flag));
   }
-  const retentionColumns = ['file_url', 'thumbnail_url', 'r2_key'].filter((column) => columns.has(column));
-  if (retentionColumns.length) {
-    await queryRows(`
-      CREATE INDEX IF NOT EXISTS idx_screenshots_retention_regular
-      ON screenshots(captured_at ASC, id ASC)
-      WHERE storage_expired_at IS NULL
-        AND (${retentionColumns.map((column) => `${column} IS NOT NULL`).join(' OR ')})
-    `);
+
+  const missing: string[] = [];
+  for (const [table, required] of Object.entries(REQUIRED_COLUMNS)) {
+    const present = columns.get(table);
+    if (!present) {
+      missing.push(`table ${table}`);
+      continue;
+    }
+    for (const column of required) if (!present.has(column)) missing.push(`column ${table}.${column}`);
+  }
+  for (const [table, nullable] of Object.entries(MUST_BE_NULLABLE)) {
+    const present = columns.get(table);
+    for (const column of nullable) {
+      if (present?.get(column) === false) missing.push(`DROP NOT NULL on ${table}.${column}`);
+    }
+  }
+  const invalid: string[] = [];
+  for (const index of REQUIRED_INDEXES) {
+    if (!indexes.has(index)) missing.push(`index ${index}`);
+    else if (!indexes.get(index)) invalid.push(index);
+  }
+
+  if (missing.length) {
+    console.warn(`[schema] migration ${MIGRATION} (or earlier) not applied: missing ${missing.join(', ')}`);
+  }
+  if (invalid.length) {
+    console.warn(
+      `[schema] invalid index(es) ${invalid.join(', ')}: the planner ignores them. `
+      + 'Repair outside a transaction with REINDEX INDEX CONCURRENTLY <name>.',
+    );
   }
 }
 
-async function ensureRoleFeatureSchemaInternal() {
-  await ensureProfileSchema();
-
-  await sql`
-    CREATE TABLE IF NOT EXISTS client_assignments (
-      client_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
-      employee_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
-      shift_type TEXT NOT NULL DEFAULT 'full_time',
-      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      PRIMARY KEY (client_id, employee_id)
-    )
-  `;
-
-  await sql`ALTER TABLE client_assignments ADD COLUMN IF NOT EXISTS shift_type TEXT NOT NULL DEFAULT 'full_time'`;
-  await sql`ALTER TABLE client_assignments DROP CONSTRAINT IF EXISTS client_assignments_employee_id_key`;
-
-  await sql`
-    CREATE TABLE IF NOT EXISTS screenshot_flags (
-      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-      screenshot_id UUID NOT NULL REFERENCES screenshots(id) ON DELETE CASCADE,
-      employee_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
-      flagged_by UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
-      comment TEXT NOT NULL DEFAULT '',
-      pdf_url TEXT,
-      pdf_name TEXT,
-      email_to TEXT[] NOT NULL DEFAULT '{}',
-      email_cc TEXT[] NOT NULL DEFAULT '{}',
-      email_sent_at TIMESTAMPTZ,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    )
-  `;
-
-  await sql`ALTER TABLE screenshot_flags ADD COLUMN IF NOT EXISTS flagged_screenshot_url TEXT`;
-  await sql`ALTER TABLE screenshot_flags ADD COLUMN IF NOT EXISTS flagged_screenshot_name TEXT`;
+/**
+ * Read-only check that the schema from migrations/20261213_runtime_schema.sql
+ * is present. One catalog query per process, cached; never throws. If the
+ * query itself fails, it is retried after a minute.
+ */
+export function checkRuntimeSchema(): Promise<void> {
+  if (!runtimeSchemaChecked) {
+    runtimeSchemaChecked = checkRuntimeSchemaInternal().catch((error: any) => {
+      console.warn('[schema] could not verify the runtime schema:', error?.message || error);
+      const retry = setTimeout(() => { runtimeSchemaChecked = null; }, 60_000);
+      (retry as any).unref?.();
+    });
+  }
+  return runtimeSchemaChecked;
 }
 
-async function ensureMonitoringSchemaInternal() {
-  await ensureRoleFeatureSchema();
-  await sql`ALTER TABLE screenshots ADD COLUMN IF NOT EXISTS storage_expired_at TIMESTAMPTZ`;
-  await ensureScreenshotR2Schema();
-
-  await sql`
-    CREATE TABLE IF NOT EXISTS devices (
-      id UUID PRIMARY KEY DEFAULT gen_random_uuid(), token_hash TEXT NOT NULL UNIQUE,
-      device_name TEXT NOT NULL, assigned_employee_id UUID NULL REFERENCES public.profiles(id) ON DELETE SET NULL,
-      status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'revoked')),
-      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), revoked_at TIMESTAMPTZ,
-      last_seen_at TIMESTAMPTZ, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    )
-  `;
-  await sql`CREATE INDEX IF NOT EXISTS idx_devices_status ON devices(status)`;
-  await sql`CREATE INDEX IF NOT EXISTS idx_devices_employee ON devices(assigned_employee_id)`;
-  await sql`
-    CREATE TABLE IF NOT EXISTS pending_device_enrollments (
-      id UUID PRIMARY KEY DEFAULT gen_random_uuid(), device_name TEXT NOT NULL, requested_employee_name TEXT NOT NULL DEFAULT '', public_key TEXT NOT NULL,
-      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','expired')),
-      assigned_employee_id UUID NULL REFERENCES public.profiles(id) ON DELETE SET NULL,
-      approved_by UUID NULL REFERENCES public.profiles(id) ON DELETE SET NULL,
-      device_id UUID NULL REFERENCES devices(id) ON DELETE SET NULL, encrypted_token TEXT,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), expires_at TIMESTAMPTZ NOT NULL DEFAULT NOW() + INTERVAL '15 minutes',
-      approved_at TIMESTAMPTZ, claimed_at TIMESTAMPTZ
-    )
-  `;
-  await sql`ALTER TABLE pending_device_enrollments ADD COLUMN IF NOT EXISTS requested_employee_name TEXT NOT NULL DEFAULT ''`;
-  await sql`CREATE INDEX IF NOT EXISTS idx_pending_device_enrollments_status ON pending_device_enrollments(status, expires_at)`;
-  await sql`ALTER TABLE screenshots ALTER COLUMN employee_id DROP NOT NULL`;
-  await sql`ALTER TABLE screenshots ADD COLUMN IF NOT EXISTS device_registration_id UUID NULL REFERENCES devices(id) ON DELETE SET NULL`;
-  await sql`ALTER TABLE screenshots ADD COLUMN IF NOT EXISTS capture_context TEXT NOT NULL DEFAULT 'employee_session'`;
-  await sql`ALTER TABLE screenshots ADD COLUMN IF NOT EXISTS capture_local_id TEXT`;
-  await sql`ALTER TABLE screenshots ADD COLUMN IF NOT EXISTS r2_key TEXT`;
-  await sql`ALTER TABLE screenshots ADD COLUMN IF NOT EXISTS device_captured_at TIMESTAMPTZ`;
-  await sql`ALTER TABLE screenshots ADD COLUMN IF NOT EXISTS clock_skew_seconds INTEGER`;
-  await sql`UPDATE screenshots SET capture_context = 'device_background' WHERE capture_context = 'device_outside_session'`;
-  await sql`CREATE INDEX IF NOT EXISTS idx_screenshots_device_time ON screenshots(device_registration_id, captured_at DESC)`;
-  // Built in the background so a large screenshots table never blocks startup
-  // or screenshot inserts; used by the heartbeat screenshot-silence check.
-  void sql`CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_screenshots_employee_time ON screenshots(employee_id, captured_at DESC)`
-    .catch((error: any) => console.warn('idx_screenshots_employee_time build skipped:', error?.message || error));
-  await sql`CREATE UNIQUE INDEX IF NOT EXISTS idx_screenshots_capture_local_id_unique ON screenshots(capture_local_id) WHERE capture_local_id IS NOT NULL`;
-  await sql`CREATE UNIQUE INDEX IF NOT EXISTS idx_screenshots_r2_key_unique ON screenshots(r2_key) WHERE r2_key IS NOT NULL`;
-  await sql`UPDATE screenshots s SET employee_id=d.assigned_employee_id FROM devices d WHERE s.device_registration_id=d.id AND s.employee_id IS NULL AND d.assigned_employee_id IS NOT NULL`;
-
-  // Legacy-named telemetry inventory keyed by the agent instance id. This is
-  // not an authentication source; `devices` is the canonical machine identity.
-  await sql`
-    CREATE TABLE IF NOT EXISTS device_registrations (
-      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-      device_id TEXT NOT NULL UNIQUE,
-      employee_id UUID NULL REFERENCES public.profiles(id) ON DELETE SET NULL,
-      hostname TEXT,
-      os_platform TEXT,
-      os_version TEXT,
-      app_version TEXT,
-      install_scope TEXT,
-      device_label TEXT,
-      disclosure_acknowledged_at TIMESTAMPTZ,
-      disclosure_acknowledged_by UUID NULL REFERENCES public.profiles(id) ON DELETE SET NULL,
-      disclosure_version TEXT,
-      is_company_device BOOLEAN NOT NULL DEFAULT FALSE,
-      last_seen_at TIMESTAMPTZ,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    )
-  `;
-
-  await sql`
-    CREATE TABLE IF NOT EXISTS device_monitoring_acknowledgments (
-      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-      device_id TEXT NOT NULL,
-      employee_id UUID NULL REFERENCES public.profiles(id) ON DELETE SET NULL,
-      hostname TEXT,
-      notice_text TEXT NOT NULL,
-      notice_version TEXT NOT NULL DEFAULT '2026-07-26',
-      acknowledged_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    )
-  `;
-
-  await sql`
-    CREATE TABLE IF NOT EXISTS device_events (
-      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-      employee_id UUID NULL REFERENCES public.profiles(id) ON DELETE SET NULL,
-      device_id TEXT NOT NULL,
-      hostname TEXT,
-      event_type TEXT NOT NULL,
-      category TEXT NOT NULL DEFAULT 'monitoring',
-      severity TEXT NOT NULL DEFAULT 'info',
-      occurred_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      details JSONB NOT NULL DEFAULT '{}'::jsonb,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    )
-  `;
-
-  await sql`
-    CREATE TABLE IF NOT EXISTS device_alerts (
-      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-      employee_id UUID NULL REFERENCES public.profiles(id) ON DELETE SET NULL,
-      device_id TEXT NOT NULL,
-      hostname TEXT,
-      alert_type TEXT NOT NULL,
-      severity TEXT NOT NULL DEFAULT 'medium',
-      title TEXT NOT NULL,
-      description TEXT NOT NULL,
-      metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
-      detected_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      resolved_at TIMESTAMPTZ,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    )
-  `;
-
-  await sql`ALTER TABLE employee_status ADD COLUMN IF NOT EXISTS pending_screenshots INTEGER`;
-  await sql`CREATE INDEX IF NOT EXISTS idx_device_events_device_time ON device_events(device_id, occurred_at DESC)`;
-  await sql`CREATE INDEX IF NOT EXISTS idx_device_alerts_device_time ON device_alerts(device_id, detected_at DESC)`;
-  await sql`CREATE INDEX IF NOT EXISTS idx_employee_status_updated_at ON employee_status(updated_at DESC)`;
-}
-
+/** Formerly added profile columns. Now a read-only check (no DDL). */
 export async function ensureProfileSchema() {
-  if (!profileSchemaReady) {
-    profileSchemaReady = ensureProfileSchemaInternal().catch((error) => {
-      profileSchemaReady = null;
-      throw error;
-    });
-  }
-  await profileSchemaReady;
+  await checkRuntimeSchema();
 }
 
+/** Formerly added screenshot storage columns and indexes. Now a read-only check (no DDL). */
 export async function ensureScreenshotThumbnailSchema() {
-  if (!screenshotThumbnailSchemaReady) {
-    screenshotThumbnailSchemaReady = ensureScreenshotThumbnailSchemaInternal().catch((error) => {
-      screenshotThumbnailSchemaReady = null;
-      throw error;
-    });
-  }
-  await screenshotThumbnailSchemaReady;
+  await checkRuntimeSchema();
 }
 
+/** Formerly created client_assignments and screenshot_flags. Now a read-only check (no DDL). */
 export async function ensureRoleFeatureSchema() {
-  if (!roleFeatureSchemaReady) {
-    roleFeatureSchemaReady = ensureRoleFeatureSchemaInternal().catch((error) => {
-      roleFeatureSchemaReady = null;
-      throw error;
-    });
-  }
-  await roleFeatureSchemaReady;
+  await checkRuntimeSchema();
 }
 
+/** Formerly created the device and telemetry tables. Now a read-only check (no DDL). */
 export async function ensureMonitoringSchema() {
-  if (!monitoringSchemaReady) {
-    monitoringSchemaReady = ensureMonitoringSchemaInternal().catch((error) => {
-      monitoringSchemaReady = null;
-      throw error;
-    });
-  }
-  await monitoringSchemaReady;
+  await checkRuntimeSchema();
 }

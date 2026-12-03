@@ -7,22 +7,23 @@ const read = (...parts) => fs.readFileSync(path.join(root, ...parts), 'utf8');
 
 test('outside-session screenshot commits require an active device credential', () => {
   const route = read('app','api','agent','screenshots','commit','route.ts');
-  const schema = read('lib','schema.ts');
   assert.match(route, /outside && !device/);
   assert.match(route, /valid active device token is required outside an employee session/);
   assert.match(route, /device_background/);
   assert.match(route, /Mixed session and outside-session batches are not allowed/);
   assert.match(route, /user\?\.sub \|\| device\?\.assignedEmployeeId \|\| null/);
   assert.match(route, /userId:attributedEmployeeId/);
-  assert.match(schema, /SET employee_id=d\.assigned_employee_id FROM devices d WHERE s\.device_registration_id=d\.id AND s\.employee_id IS NULL/);
+  // New rows are attributed at commit time; the old runtime backfill of
+  // unattributed device screenshots was dropped with runtime DDL (Phase 7.0).
 });
 
 test('screenshot filters and displayed capture times use the same business timezone', () => {
-  const page = read('app','(dashboard)','screenshots','page.tsx');
-  assert.match(page, /const displayTimeZone = BUSINESS_TIME_ZONE/);
-  assert.match(page, /params\.set\('tz', displayTimeZone\)/);
-  assert.match(page, /toLocaleTimeString\(\[\], \{ hour: '2-digit', minute: '2-digit', timeZone: displayTimeZone \}\)/);
-  assert.match(page, /Timezone: PKT \(Asia\/Karachi\)/);
+  // The workspace zone (never a hard-coded one) drives both the filter and the display.
+  const page = read('app','(dashboard)','screenshots','screenshots-page.tsx');
+  assert.match(page, /import \{ workspaceTimeZone \} from '@\/lib\/shifts'/);
+  assert.match(page, /tz: workspaceTimeZone\(\)/);
+  assert.match(page, /timeZone: workspaceTimeZone\(\)/);
+  assert.doesNotMatch(page, /BUSINESS_TIME_ZONE|Asia\/Karachi/);
 });
 
 test('agent durably persists captures before enqueue and safely revalidates rejected device credentials', () => {
@@ -95,7 +96,7 @@ test('durable screenshot records round-trip bytes without credentials and bind t
 });
 
 test('device secrets are hash-only in the database and reveal-once in the API', () => {
-  const schema = read('lib','schema.ts'); const route = read('app','api','devices','route.ts');
+  const schema = read('migrations','20261213_runtime_schema.sql'); const route = read('app','api','devices','route.ts');
   assert.match(schema, /token_hash TEXT NOT NULL UNIQUE/);
   assert.doesNotMatch(schema, /device_token TEXT/);
   assert.match(route, /hashDeviceToken\(token\)/);
@@ -107,7 +108,7 @@ test('device tokens are high entropy and deterministically hashed', () => {
   const source = read('lib','device-auth.ts');
   const output = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true } }).outputText;
   const loaded = { exports: {} };
-  const fakeRequire = name => name === 'crypto' ? require('crypto') : name === './schema' ? { ensureMonitoringSchema: async () => {} } : name === './db' ? { sql: async () => [] } : require(name);
+  const fakeRequire = name => name === 'crypto' ? require('crypto') : name === './schema' ? { ensureMonitoringSchema: async () => {} } : name === './db' ? { sql: async () => [] } : name === './tenant-context' ? { DEFAULT_WORKSPACE_ID: '00000000-0000-0000-0000-000000000001', bindWorkspace: () => {} } : require(name);
   new Function('require', 'module', 'exports', output)(fakeRequire, loaded, loaded.exports);
   const first = loaded.exports.createDeviceToken(); const second = loaded.exports.createDeviceToken();
   assert.match(first, /^vrt_dev_[A-Za-z0-9_-]{43}$/); assert.notEqual(first, second);
@@ -131,11 +132,12 @@ test('device authentication accepts only active tokens and records last seen', a
     return [];
   };
   const loaded = { exports: {} };
-  const fakeRequire = name => name === 'crypto' ? crypto : name === './schema' ? { ensureMonitoringSchema: async () => {} } : name === './db' ? { sql: fakeSql } : require(name);
+  const fakeRequire = name => name === 'crypto' ? crypto : name === './schema' ? { ensureMonitoringSchema: async () => {} } : name === './db' ? { sql: fakeSql } : name === './tenant-context' ? { DEFAULT_WORKSPACE_ID: '00000000-0000-0000-0000-000000000001', bindWorkspace: () => {} } : require(name);
   new Function('require', 'module', 'exports', output)(fakeRequire, loaded, loaded.exports);
   const request = token => ({ headers: { get: name => name === 'x-vorion-device-token' ? token : null } });
 
-  assert.deepEqual(await loaded.exports.getDevicePrincipal(request(activeToken)), { kind: 'device', id: 'device-1', deviceName: 'Front Desk', assignedEmployeeId: null });
+  // Phase 7.1: the principal carries the device's workspace (a row without workspace_id = default workspace).
+  assert.deepEqual(await loaded.exports.getDevicePrincipal(request(activeToken)), { kind: 'device', id: 'device-1', deviceName: 'Front Desk', assignedEmployeeId: null, workspaceId: '00000000-0000-0000-0000-000000000001' });
   assert.equal(await loaded.exports.getDevicePrincipal(request(revokedToken)), null);
   assert.equal(await loaded.exports.getDevicePrincipal(request(`vrt_dev_${crypto.randomBytes(32).toString('base64url')}`)), null);
   assert.equal(await loaded.exports.getDevicePrincipal(request('malformed')), null);
@@ -149,7 +151,8 @@ test('device registration reveals once, permits no assignment, and revokes immed
   const auth = read('lib','device-auth.ts');
   assert.match(route, /assignedEmployeeId[^\n]+\|\| null/);
   assert.match(route, /return ok\(\{ device, token \}/);
-  assert.doesNotMatch(route.match(/export async function GET[\s\S]*?export async function POST/)[0], /token_hash|token\s*[,}]/);
+  // Handlers are wrapped in tenantRoute(async function GET ...) since Phase 7.1.
+  assert.doesNotMatch(route.match(/async function GET[\s\S]*?async function POST/)[0], /token_hash|token\s*[,}]/);
   assert.match(route, /status='revoked', revoked_at=NOW\(\)/);
   assert.match(auth, /WHERE token_hash = \$\{hashDeviceToken\(token\)\} AND status = 'active'/);
   assert.match(auth, /SET last_seen_at = NOW\(\)/);
@@ -158,7 +161,7 @@ test('device registration reveals once, permits no assignment, and revokes immed
 test('device editing and deletion are restricted to super admins', () => {
   const route = read('app','api','devices','route.ts');
   assert.match(route, /body\?\.action === 'edit'[\s\S]*user\.role !== 'superadmin'[\s\S]*UPDATE devices SET device_name=/);
-  assert.match(route, /export async function DELETE[\s\S]*requireRole\(req, 'superadmin'\)[\s\S]*DELETE FROM devices/);
+  assert.match(route, /async function DELETE[\s\S]*requireRole\(req, 'superadmin'\)[\s\S]*DELETE FROM devices/);
   assert.match(route, /eventType:'device_edited'/);
   assert.match(route, /eventType:'device_deleted'/);
 });
@@ -310,18 +313,22 @@ test('screenshots and recordings use Cloudflare R2 without legacy storage-provid
   assert.match(commit, /'file_url'/);
   assert.match(commit, /storage_provider/);
   assert.match(live, /\/api\/r2\/client-upload/);
-  assert.match(screenshotList, /deleteR2Objects/);
-  for (const source of [commit, screenshotList, config, read('lib', 'schema.ts'), read('lib', 'screenshot-retention.ts')]) {
+  assert.match(screenshotList, /deleteScreenshotById/);
+  assert.match(read('lib', 'screenshot-delete.ts'), /deleteR2Objects/);
+  for (const source of [commit, screenshotList, config, read('lib', 'screenshot-retention.ts')]) {
     assert.doesNotMatch(source, /@vercel\/blob|BLOB_READ_WRITE_TOKEN|blob_url|blob_path|vercel-storage/i);
   }
+  // lib/schema.ts may name the legacy blob columns only in its read-only check that they stay nullable.
+  const schema = read('lib', 'schema.ts');
+  assert.doesNotMatch(schema, /@vercel\/blob|BLOB_READ_WRITE_TOKEN|vercel-storage/i);
+  assert.doesNotMatch(schema.replace(/const MUST_BE_NULLABLE[\s\S]*?\n\};/, ''), /blob_url|blob_path/i);
 });
 
 test('screenshot views treat an R2 thumbnail as available when the full image URL is absent', () => {
   const listRoute = read('app/api/screenshots/route.ts');
   const detailRoute = read('app/api/screenshots/[id]/route.ts');
-  const page = read('app/(dashboard)/screenshots/page.tsx');
+  const page = read('app/(dashboard)/screenshots/screenshots-page.tsx');
   assert.match(listRoute, /COALESCE\(\$\{tableAlias\}\.file_url, \$\{tableAlias\}\.thumbnail_url\)/);
   assert.match(detailRoute, /COALESCE\(\$\{tableAlias\}\.file_url, \$\{tableAlias\}\.thumbnail_url\)/);
-  assert.match(page, /!s\.thumbnail_url && !s\.file_url/);
-  assert.match(page, /s\.thumbnail_url \|\| s\.file_url/);
+  assert.match(page, /const img = s\.thumbnail_url \|\| s\.file_url/);
 });

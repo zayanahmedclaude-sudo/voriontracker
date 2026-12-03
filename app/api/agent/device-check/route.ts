@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server';
 import { ok } from '@/lib/api';
+import { tenantRoute } from '@/lib/tenant-context';
 
 function toPatterns(value: string | undefined) {
   return String(value || '')
@@ -8,7 +9,7 @@ function toPatterns(value: string | undefined) {
     .filter(Boolean);
 }
 
-export async function POST(req: NextRequest) {
+export const POST = tenantRoute(async function POST(req: NextRequest) {
   // This endpoint is only a hostname-based install-admission policy. It does
   // not enroll or authenticate a machine; /api/agent/device is canonical for
   // device identity and requires the reveal-once enrollment credential.
@@ -41,4 +42,4 @@ export async function POST(req: NextRequest) {
       hostPatternsConfigured: allowedHostPatterns.length > 0,
     },
   });
-}
+});

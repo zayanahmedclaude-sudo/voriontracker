@@ -3,21 +3,23 @@ import { activityMinutes } from './timeline-view';
 import { attachTimelineAudit } from '@/lib/timeline-audit';
 ﻿// app/api/reports/route.ts
 import { NextRequest } from 'next/server';
-import { queryRows, sql } from '@/lib/db';
+import { queryRows, sql, wsId } from '@/lib/db';
 import { requireAuth, ok, err } from '@/lib/api';
 import { createExportAccessLog } from '@/lib/export-access';
 import { cached } from '@/lib/cache';
 import { AGENT_TRACKED_ROLES, canViewReports, isSelfScopedRole, normalizeRole } from '@/lib/roles';
 import { LIVE_HEARTBEAT_STALE_SECONDS, normalizePresenceStatus } from '@/lib/status';
 import {
-  AUTO_CHECKOUT_HOUR,
-  BUSINESS_TIME_ZONE,
+  workspaceTimeZone,
+  SHIFT_END,
+  SHIFT_START,
+  currentShiftDate,
   getTimelineAutoCheckoutCutoffForDate,
   getShiftWindowsForDate,
   getTimelineWindowForDate,
-  getWindowDateInTimeZone,
   isTimestampWithinShiftWindows,
 } from '@/lib/shifts';
+import { clientShiftWindows } from '@/lib/workforce';
 
 type TimelineRange = { start: Date; end: Date; startIso: string; endIso: string };
 type TimelineLog = {
@@ -52,22 +54,41 @@ function reportScope(context: { userSub: string; isEmployee: boolean; isClient: 
 }
 
 function cachedDailyReport(date: string, context: ReportsContext) {
-  const today = getWindowDateInTimeZone(new Date(), 16, BUSINESS_TIME_ZONE);
+  const today = currentShiftDate();
   const ttl = date >= today ? TODAY_REPORT_TTL_SECONDS : PAST_REPORT_TTL_SECONDS;
-  return cached(`reports:daily:${reportScope(context)}:${date}:${context.summaryOnly ? 'summary' : 'full'}`, ttl, () => getDailyReportData(date, context));
+  // The shift is part of the key so a Settings change never serves the old window.
+  const shift = `${SHIFT_START}-${SHIFT_END}-${workspaceTimeZone()}`;
+  return cached(`reports:daily:${reportScope(context)}:${date}:${shift}:${context.summaryOnly ? 'summary' : 'full'}`, ttl, () => getDailyReportData(date, context));
 }
-const AUTO_CHECKOUT_SQL = `
+
+/** Every tracked person's daily report row for one shift date (admin scope, cached). */
+export function getAllDailyRows(date: string) {
+  return cachedDailyReport(date, { userSub: '00000000-0000-0000-0000-000000000000', isEmployee: false, isClient: false, summaryOnly: true } as ReportsContext)
+    .then((r: any) => (Array.isArray(r?.rows) ? r.rows : []));
+}
+
+// SQL for "one hour after the workspace shift ends" for the shift a check_in belongs to.
+// Built per query because the shift comes from Settings. Values are numbers or a validated zone.
+function autoCheckoutSql() {
+  const tz = workspaceTimeZone().replace(/'/g, '');
+  const [sh, sm] = SHIFT_START.split(':').map(Number);
+  const [eh, em] = SHIFT_END.split(':').map(Number);
+  const start = sh * 60 + sm;
+  const end = eh * 60 + em;
+  const endsNextDay = end <= start ? 1 : 0;
+  return `
   (
     (
-      date_trunc('day', check_in AT TIME ZONE '${BUSINESS_TIME_ZONE}') +
+      date_trunc('day', check_in AT TIME ZONE '${tz}') +
       CASE
-        WHEN EXTRACT(HOUR FROM check_in AT TIME ZONE '${BUSINESS_TIME_ZONE}') >= 16
-          THEN INTERVAL '1 day ${AUTO_CHECKOUT_HOUR} hours'
-        ELSE INTERVAL '${AUTO_CHECKOUT_HOUR} hours'
+        WHEN EXTRACT(HOUR FROM check_in AT TIME ZONE '${tz}') * 60 + EXTRACT(MINUTE FROM check_in AT TIME ZONE '${tz}') >= ${start}
+          THEN INTERVAL '${endsNextDay} day ${end + 60} minutes'
+        ELSE INTERVAL '${endsNextDay - 1} day ${end + 60} minutes'
       END
-    ) AT TIME ZONE '${BUSINESS_TIME_ZONE}'
+    ) AT TIME ZONE '${tz}'
   )
 `;
+}
 
 function isValidReportDate(value: string | null | undefined) {
   return Boolean(value && /^\d{4}-\d{2}-\d{2}$/.test(value));
@@ -82,6 +103,7 @@ async function getTimelineRowsForEmployees(employeeIds: string[], range: Timelin
         SELECT id, employee_id, check_in, check_out
         FROM attendance
         WHERE employee_id = ANY(${employeeIds}::uuid[])
+          AND workspace_id = ${wsId()}
           AND check_in < ${range.endIso}
           AND COALESCE(check_out, NOW()) > ${range.startIso}
       ),
@@ -120,6 +142,7 @@ async function getTimelineRowsForEmployees(employeeIds: string[], range: Timelin
       FROM breaks b
       JOIN attendance a ON a.id = b.attendance_id
       WHERE a.employee_id = ANY(${employeeIds}::uuid[])
+        AND a.workspace_id = ${wsId()}
         AND b.start_time < ${range.endIso}
         AND COALESCE(b.end_time, NOW()) > ${range.startIso}
     `,
@@ -127,6 +150,7 @@ async function getTimelineRowsForEmployees(employeeIds: string[], range: Timelin
       SELECT employee_id, session_id, active_app, activity_pct, captured_at
       FROM screenshots
       WHERE employee_id = ANY(${employeeIds}::uuid[])
+        AND workspace_id = ${wsId()}
         AND captured_at >= ${range.startIso}
         AND captured_at < ${range.endIso}
     `,
@@ -141,7 +165,8 @@ function toTime(value: string | Date | null | undefined, fallback?: Date) {
 }
 
 function minuteFromRange(value: number, range: TimelineRange) {
-  return Math.max(0, Math.min(15 * 60, Math.round((value - range.start.getTime()) / 60000)));
+  const max = Math.round((range.end.getTime() - range.start.getTime()) / 60000);
+  return Math.max(0, Math.min(max, Math.round((value - range.start.getTime()) / 60000)));
 }
 
 function logFromRange(
@@ -341,9 +366,9 @@ function buildTimelineSegments(attendanceRows: any[], breakRows: any[], range: T
 
 export async function getDailyReportData(date: string, context: ReportsContext) {
   const { userSub, isEmployee, isClient, summaryOnly } = context;
-  const timelineRange = getTimelineWindowForDate(date, BUSINESS_TIME_ZONE);
+  const timelineRange = getTimelineWindowForDate(date, workspaceTimeZone());
   const withAudit = (rows: any[]) => (summaryOnly ? rows : attachTimelineAudit(rows, timelineRange));
-  const autoCheckoutCutoff = getTimelineAutoCheckoutCutoffForDate(date, BUSINESS_TIME_ZONE);
+  const autoCheckoutCutoff = getTimelineAutoCheckoutCutoffForDate(date, workspaceTimeZone());
   const forceCheckedOut = new Date().getTime() >= autoCheckoutCutoff.getTime();
 
   if (isClient) {
@@ -361,6 +386,7 @@ export async function getDailyReportData(date: string, context: ReportsContext) 
       JOIN public.profiles p ON p.id = ca.employee_id
       LEFT JOIN employee_status es ON es.employee_id = p.id
       WHERE ca.client_id = ${userSub}
+        AND ca.workspace_id = ${wsId()}
         AND p.role = ANY(${AGENT_TRACKED_ROLES}::text[])
         AND COALESCE(p.account_status, 'active') = 'active'
       ORDER BY p.full_name
@@ -395,8 +421,13 @@ export async function getDailyReportData(date: string, context: ReportsContext) 
       screenshotsByEmployee.set(screenshot.employee_id, records);
     }
 
+    // Each client sees the assigned person's resolved shift (or half of it) for this date.
+    const clientWindows = new Map<string, Awaited<ReturnType<typeof clientShiftWindows>>>();
+    await Promise.all((assignedEmployees || []).map(async (row: any) => {
+      clientWindows.set(String(row.id), await clientShiftWindows(String(row.id), date, row.assignment_shift_type || 'full_time'));
+    }));
     for (const row of assignedEmployees || []) {
-      const shiftWindows = getShiftWindowsForDate(date, row.assignment_shift_type || 'full_time');
+      const shiftWindows = clientWindows.get(String(row.id)) || [];
       const lastActivity = row.last_activity ? new Date(row.last_activity) : null;
       const now = new Date();
       const lastActivityIsInShift = Boolean(lastActivity && isTimestampWithinShiftWindows(lastActivity, shiftWindows));
@@ -447,6 +478,7 @@ export async function getDailyReportData(date: string, context: ReportsContext) 
       SELECT id, full_name, role, department_id
       FROM public.profiles
       WHERE role = ANY(${AGENT_TRACKED_ROLES})
+        AND workspace_id = ${wsId()}
         AND COALESCE(account_status, 'active') = 'active'
         AND (
           (${isEmployee} = true AND id = ${userSub})
@@ -542,7 +574,7 @@ async function getWorkInsightReport(period: 'weekly' | 'monthly', isEmployee: bo
       SELECT attendance_id, COALESCE(SUM(COALESCE(duration_minutes, 0)), 0) AS break_minutes
       FROM breaks
       WHERE attendance_id IN (
-        SELECT id FROM attendance WHERE check_in >= ${periodStartSql} AND check_in < ${periodEndSql}
+        SELECT id FROM attendance WHERE workspace_id = $4::uuid AND check_in >= ${periodStartSql} AND check_in < ${periodEndSql}
       )
       GROUP BY attendance_id
     ),
@@ -559,7 +591,7 @@ async function getWorkInsightReport(period: 'weekly' | 'monthly', isEmployee: bo
       JOIN public.profiles p ON p.id = a.employee_id
       WHERE a.check_in >= ${periodStartSql}
         AND a.check_in < ${periodEndSql}
-        AND p.role = ANY($3::text[])
+        AND p.role = ANY($3::text[]) AND p.workspace_id = $4::uuid
         AND COALESCE(p.account_status, 'active') = 'active'
         AND (($1 = true AND a.employee_id = $2::uuid) OR ($1 = false))
     ),
@@ -570,7 +602,7 @@ async function getWorkInsightReport(period: 'weekly' | 'monthly', isEmployee: bo
         COALESCE(SUM(
           GREATEST(
             0,
-            FLOOR(EXTRACT(EPOCH FROM (LEAST(COALESCE(check_out, NOW()), NOW(), ${AUTO_CHECKOUT_SQL}) - check_in)) / 60)::int
+            FLOOR(EXTRACT(EPOCH FROM (LEAST(COALESCE(check_out, NOW()), NOW(), ${autoCheckoutSql()}) - check_in)) / 60)::int
             - break_minutes
           )
         ), 0) * 60 AS total_seconds
@@ -591,14 +623,14 @@ async function getWorkInsightReport(period: 'weekly' | 'monthly', isEmployee: bo
     FROM bucket_series
     LEFT JOIN bucket_rollup ON bucket_rollup.bucket_start = bucket_series.bucket_start
     ORDER BY bucket_series.bucket_start
-  `, [isEmployee, userSub, AGENT_TRACKED_ROLES]);
+  `, [isEmployee, userSub, AGENT_TRACKED_ROLES, wsId()]);
 
   const employees = await queryRows(`
     WITH break_summary AS (
       SELECT attendance_id, COALESCE(SUM(COALESCE(duration_minutes, 0)), 0) AS break_minutes
       FROM breaks
       WHERE attendance_id IN (
-        SELECT id FROM attendance WHERE check_in >= ${periodStartSql} AND check_in < ${periodEndSql}
+        SELECT id FROM attendance WHERE workspace_id = $4::uuid AND check_in >= ${periodStartSql} AND check_in < ${periodEndSql}
       )
       GROUP BY attendance_id
     ),
@@ -613,7 +645,7 @@ async function getWorkInsightReport(period: 'weekly' | 'monthly', isEmployee: bo
         COALESCE(SUM(
           GREATEST(
             0,
-            FLOOR(EXTRACT(EPOCH FROM (LEAST(COALESCE(a.check_out, NOW()), NOW(), ${AUTO_CHECKOUT_SQL}) - a.check_in)) / 60)::int
+            FLOOR(EXTRACT(EPOCH FROM (LEAST(COALESCE(a.check_out, NOW()), NOW(), ${autoCheckoutSql()}) - a.check_in)) / 60)::int
             - COALESCE(b.break_minutes, 0)
           )
         ), 0) AS work_minutes
@@ -622,7 +654,7 @@ async function getWorkInsightReport(period: 'weekly' | 'monthly', isEmployee: bo
       JOIN public.profiles p ON p.id = a.employee_id
       WHERE a.check_in >= ${periodStartSql}
         AND a.check_in < ${periodEndSql}
-        AND p.role = ANY($3::text[])
+        AND p.role = ANY($3::text[]) AND p.workspace_id = $4::uuid
         AND COALESCE(p.account_status, 'active') = 'active'
         AND (($1 = true AND a.employee_id = $2::uuid) OR ($1 = false))
       GROUP BY a.employee_id
@@ -640,7 +672,7 @@ async function getWorkInsightReport(period: 'weekly' | 'monthly', isEmployee: bo
         AND s.captured_at < ${periodEndSql}
         AND s.active_app IS NOT NULL
         AND TRIM(s.active_app) <> ''
-        AND p.role = ANY($3::text[])
+        AND p.role = ANY($3::text[]) AND p.workspace_id = $4::uuid
         AND COALESCE(p.account_status, 'active') = 'active'
         AND (($1 = true AND s.employee_id = $2::uuid) OR ($1 = false))
       GROUP BY s.employee_id, s.active_app
@@ -665,7 +697,7 @@ async function getWorkInsightReport(period: 'weekly' | 'monthly', isEmployee: bo
       JOIN public.profiles p ON p.id = s.employee_id
       WHERE s.captured_at >= ${periodStartSql}
         AND s.captured_at < ${periodEndSql}
-        AND p.role = ANY($3::text[])
+        AND p.role = ANY($3::text[]) AND p.workspace_id = $4::uuid
         AND COALESCE(p.account_status, 'active') = 'active'
         AND (($1 = true AND s.employee_id = $2::uuid) OR ($1 = false))
       GROUP BY s.employee_id
@@ -700,19 +732,19 @@ async function getWorkInsightReport(period: 'weekly' | 'monthly', isEmployee: bo
     LEFT JOIN attendance_period a ON a.employee_id = p.id
     LEFT JOIN activity_summary act ON act.employee_id = p.id
     LEFT JOIN app_rank ON app_rank.employee_id = p.id
-    WHERE p.role = ANY($3::text[])
+    WHERE p.role = ANY($3::text[]) AND p.workspace_id = $4::uuid
       AND COALESCE(p.account_status, 'active') = 'active'
       AND (($1 = true AND p.id = $2::uuid) OR ($1 = false))
     ORDER BY COALESCE(a.work_minutes, 0) DESC, p.full_name
     LIMIT 100
-  `, [isEmployee, userSub, AGENT_TRACKED_ROLES]);
+  `, [isEmployee, userSub, AGENT_TRACKED_ROLES, wsId()]);
 
   const apps = await queryRows(`
     WITH break_summary AS (
       SELECT attendance_id, COALESCE(SUM(COALESCE(duration_minutes, 0)), 0) AS break_minutes
       FROM breaks
       WHERE attendance_id IN (
-        SELECT id FROM attendance WHERE check_in >= ${periodStartSql} AND check_in < ${periodEndSql}
+        SELECT id FROM attendance WHERE workspace_id = $4::uuid AND check_in >= ${periodStartSql} AND check_in < ${periodEndSql}
       )
       GROUP BY attendance_id
     ),
@@ -722,7 +754,7 @@ async function getWorkInsightReport(period: 'weekly' | 'monthly', isEmployee: bo
         COALESCE(SUM(
           GREATEST(
             0,
-            FLOOR(EXTRACT(EPOCH FROM (LEAST(COALESCE(a.check_out, NOW()), NOW(), ${AUTO_CHECKOUT_SQL}) - a.check_in)) / 60)::int
+            FLOOR(EXTRACT(EPOCH FROM (LEAST(COALESCE(a.check_out, NOW()), NOW(), ${autoCheckoutSql()}) - a.check_in)) / 60)::int
             - COALESCE(b.break_minutes, 0)
           )
         ), 0) * 60 AS total_seconds
@@ -731,7 +763,7 @@ async function getWorkInsightReport(period: 'weekly' | 'monthly', isEmployee: bo
       JOIN public.profiles p ON p.id = a.employee_id
       WHERE a.check_in >= ${periodStartSql}
         AND a.check_in < ${periodEndSql}
-        AND p.role = ANY($3::text[])
+        AND p.role = ANY($3::text[]) AND p.workspace_id = $4::uuid
         AND COALESCE(p.account_status, 'active') = 'active'
         AND (($1 = true AND a.employee_id = $2::uuid) OR ($1 = false))
       GROUP BY a.employee_id
@@ -750,7 +782,7 @@ async function getWorkInsightReport(period: 'weekly' | 'monthly', isEmployee: bo
         AND s.captured_at < ${periodEndSql}
         AND s.active_app IS NOT NULL
         AND TRIM(s.active_app) <> ''
-        AND p.role = ANY($3::text[])
+        AND p.role = ANY($3::text[]) AND p.workspace_id = $4::uuid
         AND COALESCE(p.account_status, 'active') = 'active'
         AND (($1 = true AND s.employee_id = $2::uuid) OR ($1 = false))
       GROUP BY s.active_app, s.employee_id, p.full_name
@@ -769,7 +801,7 @@ async function getWorkInsightReport(period: 'weekly' | 'monthly', isEmployee: bo
     LEFT JOIN employee_work ON employee_work.employee_id = app_counts.employee_id
     ORDER BY estimated_seconds DESC, app_counts.avg_activity_pct DESC
     LIMIT 20
-  `, [isEmployee, userSub, AGENT_TRACKED_ROLES]);
+  `, [isEmployee, userSub, AGENT_TRACKED_ROLES, wsId()]);
 
   const summary = {
     total_seconds: employees.reduce((sum: number, row: any) => sum + Number(row.total_seconds || 0), 0),
@@ -793,7 +825,7 @@ async function getWorkInsightReport(period: 'weekly' | 'monthly', isEmployee: bo
 }
 
 export async function GET(req: NextRequest) {
-  const user = requireAuth(req);
+  const user = await requireAuth(req);
   if ('status' in user) return user;
 
   const { searchParams } = new URL(req.url);
@@ -807,7 +839,7 @@ export async function GET(req: NextRequest) {
   const isEmployee = isSelfScopedRole(role);
   const isClient = role === 'client';
   const canViewAll = canViewReports(role);
-  const date = requestedDate || getWindowDateInTimeZone(new Date(), 16, BUSINESS_TIME_ZONE);
+  const date = requestedDate || currentShiftDate();
 
   try {
     if (!isEmployee && !isClient && !canViewAll) {

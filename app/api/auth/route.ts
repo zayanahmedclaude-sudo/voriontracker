@@ -1,10 +1,16 @@
 import { NextRequest } from 'next/server';
-import { sql } from '@/lib/db';
+import { workspaceBlockResponse } from '@/lib/workspace-status';
+const DEFAULT_WS = '00000000-0000-0000-0000-000000000001';
+import { sql, wsId } from '@/lib/db';
 import { signToken } from '@/lib/auth';
 import { corsHeaders, requireAuth, ok, err, options } from '@/lib/api';
 import { verifyPassword } from '@/lib/password';
 import { canAccessWebApp, canUseDesktopAgent, isInactiveAccountStatus, normalizeRole } from '@/lib/roles';
 import { ensureProfileSchema } from '@/lib/schema';
+import { NextResponse } from 'next/server';
+import { completeWebLogin, sessionBody } from '@/lib/login';
+import { getSettings } from '@/lib/settings';
+import { bindWorkspace, tenantRoute } from '@/lib/tenant-context';
 
 // This route depends on runtime env/DB state — never statically evaluate it.
 export const dynamic = 'force-dynamic';
@@ -21,9 +27,9 @@ type LoginAttemptState = {
 
 const loginAttempts = new Map<string, LoginAttemptState>();
 
-export function OPTIONS(req: NextRequest) {
+export const OPTIONS = tenantRoute(function OPTIONS(req: NextRequest) {
   return options(req);
-}
+});
 
 function getClientIdentifier(req: NextRequest) {
   const forwardedFor = req.headers.get('x-forwarded-for');
@@ -58,16 +64,18 @@ function recordFailedLogin(key: string, now: number) {
   return nextState;
 }
 
-export async function GET(req: NextRequest) {
-  const user = requireAuth(req);
+export const GET = tenantRoute(async function GET(req: NextRequest) {
+  const user = await requireAuth(req);
   if ('status' in user) return user;
+  // A support session can't be turned into an ordinary (30-day) session.
+  if ((user as { support?: unknown }).support) return err('Support sessions can’t be renewed', 403, corsHeaders(req));
   await ensureProfileSchema();
 
   try {
     const rows = await sql`
-      SELECT id, email, full_name, role, department_id, employee_code, account_status
+      SELECT id, email, full_name, role, department_id, employee_code, account_status, workspace_id
       FROM public.profiles
-      WHERE id = ${user.sub}
+      WHERE id = ${user.sub} AND workspace_id = ${wsId()}
       LIMIT 1
     `;
 
@@ -76,6 +84,8 @@ export async function GET(req: NextRequest) {
     if (isInactiveAccountStatus(profile.account_status)) {
       return err('This account is inactive. Please contact a super admin.', 403, corsHeaders(req));
     }
+    const suspendedRenew = await workspaceBlockResponse(String(profile.workspace_id || DEFAULT_WS), corsHeaders(req));
+    if (suspendedRenew) return suspendedRenew;
 
     // Sliding renewal: long-running desktop agents call this periodically and
     // replace their stored token so an active install never hits JWT expiry.
@@ -84,6 +94,7 @@ export async function GET(req: NextRequest) {
       role:   profile.role,
       name:   profile.full_name,
       teamId: profile.department_id,
+      ws:     profile.workspace_id,
     });
 
     return ok({
@@ -102,9 +113,9 @@ export async function GET(req: NextRequest) {
     console.error('GET /api/auth error:', e?.message || e);
     return err('Service unavailable: database error', 503, corsHeaders(req));
   }
-}
+});
 
-export async function POST(req: NextRequest) {
+export const POST = tenantRoute(async function POST(req: NextRequest) {
   let body;
   try {
     body = await req.json();
@@ -126,8 +137,9 @@ export async function POST(req: NextRequest) {
 
   let profile;
   try {
+    // tenant-sql: global (sign-in by email, unique across workspaces, D2; the person decides the workspace)
     const rows = await sql`
-      SELECT id, email, full_name, role, department_id, employee_code, account_status, password_hash
+      SELECT id, email, full_name, role, department_id, employee_code, account_status, password_hash, workspace_id
       FROM public.profiles
       WHERE LOWER(email) = ${email}
       LIMIT 1
@@ -150,8 +162,12 @@ export async function POST(req: NextRequest) {
   if (isInactiveAccountStatus(profile.account_status)) {
     return err('This account is inactive. Please contact a super admin.', 403, corsHeaders(req));
   }
+  const suspended = await workspaceBlockResponse(String(profile.workspace_id || DEFAULT_WS), corsHeaders(req));
+  if (suspended) return suspended;
 
   profile.role = normalizeRole(profile.role);
+  // Phase 7.1: from here on the request (settings, 2FA, SSO rules) runs as the person's company.
+  if (profile.workspace_id) bindWorkspace(String(profile.workspace_id));
   console.log('[auth:login] Successful password check', { email, role: profile.role, context: loginContext });
 
   if (loginContext === 'web' && !canAccessWebApp(profile.role)) {
@@ -162,23 +178,18 @@ export async function POST(req: NextRequest) {
     return err('This account is only allowed to use the Web Dashboard.', 403, corsHeaders(req));
   }
 
-  const token = signToken({
-    sub:    profile.id,
-    role:   profile.role,
-    name:   profile.full_name,   // keep 'name' in JWT payload for compatibility
-    teamId: profile.department_id,
-  });
+  if (loginContext !== 'web') return ok(sessionBody(profile), 200, corsHeaders(req));
 
-  return ok({
-    token,
-    user: {
-      id:            profile.id,
-      email:         profile.email,
-      full_name:     profile.full_name,
-      role:          profile.role,
-      department_id: profile.department_id,
-      employee_code: profile.employee_code,
-      name:          profile.full_name,
-    },
-  }, 200, corsHeaders(req));
-}
+  try {
+    // Single sign-on required: passwords stop working on the web, except for
+    // Super Admins so nobody is locked out if the identity provider breaks.
+    const settings = await getSettings();
+    if (settings.requireSso && settings.sso.issuer && profile.role !== 'superadmin') {
+      return NextResponse.json({ error: 'Your company signs in with single sign-on. Use the SSO button.', code: 'sso_required' }, { status: 403, headers: corsHeaders(req) });
+    }
+    return ok(await completeWebLogin(profile), 200, corsHeaders(req));
+  } catch (e: any) {
+    console.error('POST /api/auth second-step error:', e?.message || e);
+    return err('Service unavailable: database error', 503, corsHeaders(req));
+  }
+});
