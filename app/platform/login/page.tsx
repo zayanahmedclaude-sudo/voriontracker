@@ -10,7 +10,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Icon } from '@/components/ui';
 import { PasswordField } from '@/components/AuthShell';
 import { PlatformAuthShell, PlatError, PLAT_RED } from '@/components/platform/PlatformAuthShell';
-import { pfetch } from '@/lib/platform/client';
+import { pfetch, platformApiUrl } from '@/lib/platform/client';
 
 type Step = { kind: 'password' } | { kind: 'verify' | 'setup'; mfaToken: string };
 const redBtn = { height: 46, background: PLAT_RED, borderColor: PLAT_RED, color: '#0C0F14', fontWeight: 600 } as const;
@@ -92,7 +92,7 @@ function LoginForm() {
 
   useEffect(() => {
     // Already signed in? Go straight to the console.
-    fetch('/api/platform/me', { credentials: 'same-origin', cache: 'no-store' }).then((r) => { if (r.ok) router.replace(next); }).catch(() => {});
+    fetch(platformApiUrl('/api/platform/me'), { credentials: 'include', cache: 'no-store' }).then((r) => { if (r.ok) router.replace(next); }).catch(() => {});
   }, [next, router]);
 
   const back = () => { setStep({ kind: 'password' }); setCode(''); setError(''); };
