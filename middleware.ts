@@ -25,6 +25,8 @@ export function middleware(req: NextRequest) {
 
   if (origin && allowedOrigins.includes(origin)) {
     corsHeaders['Access-Control-Allow-Origin'] = origin;
+    // The platform console's session is an HttpOnly cookie on the API host.
+    if (pathname.startsWith('/api/platform/')) corsHeaders['Access-Control-Allow-Credentials'] = 'true';
   }
 
   if (pathname.startsWith('/api/') && method === 'OPTIONS') {

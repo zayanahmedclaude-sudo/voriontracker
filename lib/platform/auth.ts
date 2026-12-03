@@ -106,9 +106,13 @@ export const pOk = (data: unknown, status = 200) =>
 function sameOrigin(req: NextRequest) {
   if (['GET', 'HEAD'].includes(req.method.toUpperCase())) return true;
   const site = req.headers.get('sec-fetch-site');
-  if (site) return site === 'same-origin';
   const origin = req.headers.get('origin');
-  try { return !!origin && new URL(origin).host === req.headers.get('host'); } catch { return false; }
+  const allowed = (process.env.CORS_ALLOWED_ORIGINS || 'https://tracker.vorionsystems.com').split(',').map((o) => o.trim()).filter(Boolean);
+  if (site === 'same-origin') return true;
+  // The console (e.g. tracker.vorionsystems.com) calls the API host (api.vorionsystems.com): same site, listed origin.
+  if (site === 'same-site') return !!origin && allowed.includes(origin);
+  if (site) return false;
+  try { return !!origin && (new URL(origin).host === req.headers.get('host') || allowed.includes(origin)); } catch { return false; }
 }
 
 async function ipAllowed(req: NextRequest) {

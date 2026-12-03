@@ -7,10 +7,19 @@ export class PlatformError extends Error {
   constructor(message: string, public status: number) { super(message); }
 }
 
+/**
+ * The console's API calls go to NEXT_PUBLIC_API_URL (the API server, e.g.
+ * api.vorionsystems.com) like the rest of the app, with the session cookie.
+ * The web app and the API are the same site (*.vorionsystems.com), so the
+ * SameSite=Strict cookie is kept and sent; a redirect from the web host would
+ * drop it, which sent people back to the login page after signing in.
+ */
+export const platformApiUrl = (path: string) => `${(process.env.NEXT_PUBLIC_API_URL || '').replace(/\/+$/, '')}${path}`;
+
 export async function pfetch<T = any>(path: string, init: RequestInit & { json?: unknown } = {}): Promise<T> {
   const { json, headers, ...rest } = init;
-  const res = await fetch(path, {
-    credentials: 'same-origin',
+  const res = await fetch(platformApiUrl(path), {
+    credentials: 'include',
     cache: 'no-store',
     ...rest,
     headers: { ...(json !== undefined ? { 'Content-Type': 'application/json' } : {}), ...(headers || {}) },
