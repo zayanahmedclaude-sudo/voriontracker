@@ -4,7 +4,7 @@
 // (getAllDailyRows), and project time from the Projects rules, so the
 // numbers agree everywhere. Rates live on the client, never on people.
 
-import { queryRows } from './db';
+import { queryRows, wsId } from './db';
 import { isMissingSchema } from './access';
 import { addDays, getTimelineWindowForDate } from './shifts';
 import { datesBetween, projectTime, trackedPeople } from './workforce';
@@ -69,21 +69,21 @@ export function cleanHours(v: any): Omit<HoursVersion, 'effectiveFrom'> | string
 
 /** Every client (or the given ones) with hours, staff, portal users and projects. Throws a missing-schema error before the migration. */
 export async function loadClients(ids?: string[]): Promise<ClientRow[]> {
-  const where = ids ? 'WHERE c.id = ANY($1::uuid[])' : '';
-  const args = ids ? [ids] : [];
+  const where = ids ? 'AND c.id = ANY($2::uuid[])' : '';
+  const args = ids ? [wsId(), ids] : [wsId()];
   const [clients, versions, members, users, projects] = await Promise.all([
     queryRows(`SELECT c.id::text, c.name, c.status, c.contacts, c.time_zone, c.bill_rate::float8 AS bill_rate, c.currency, c.bill_basis,
                       c.portal_enabled, c.share_screenshots, c.notes, c.created_at
-                 FROM clients c ${where} ORDER BY lower(c.name)`, args),
+                 FROM clients c WHERE c.workspace_id = $1 ${where} ORDER BY lower(c.name)`, args),
     queryRows(`SELECT v.client_id::text, v.effective_from::text, v.time_zone, v.start_time, v.end_time, v.work_days
-                 FROM client_hours_versions v JOIN clients c ON c.id = v.client_id ${where}`, args),
+                 FROM client_hours_versions v JOIN clients c ON c.id = v.client_id WHERE c.workspace_id = $1 ${where}`, args),
     queryRows(`SELECT m.client_id::text, m.employee_id::text, m.follow_hours, m.follow_from::text, COALESCE(p.full_name, p.email) AS name
-                 FROM client_members m JOIN clients c ON c.id = m.client_id JOIN public.profiles p ON p.id = m.employee_id ${where}
+                 FROM client_members m JOIN clients c ON c.id = m.client_id JOIN public.profiles p ON p.id = m.employee_id WHERE c.workspace_id = $1 ${where}
                 ORDER BY 5`, args),
     queryRows(`SELECT u.client_id::text, u.user_id::text, COALESCE(p.full_name, p.email) AS name, p.email
-                 FROM client_users u JOIN clients c ON c.id = u.client_id JOIN public.profiles p ON p.id = u.user_id ${where}
+                 FROM client_users u JOIN clients c ON c.id = u.client_id JOIN public.profiles p ON p.id = u.user_id WHERE c.workspace_id = $1 ${where}
                 ORDER BY 3`, args),
-    queryRows(`SELECT p.client_id::text, p.id::text, p.name FROM projects p JOIN clients c ON c.id = p.client_id AND NOT p.archived ${where} ORDER BY p.created_at`, args),
+    queryRows(`SELECT p.client_id::text, p.id::text, p.name FROM projects p JOIN clients c ON c.id = p.client_id AND NOT p.archived WHERE c.workspace_id = $1 ${where} ORDER BY p.created_at`, args),
   ]);
   return clients.map((c: any) => ({
     id: c.id, name: c.name, status: c.status, contacts: cleanContacts(c.contacts), timeZone: c.time_zone,
@@ -102,8 +102,8 @@ export async function loadClients(ids?: string[]): Promise<ClientRow[]> {
 export async function clientIdForUser(userId: string): Promise<{ id: string | null; migrated: boolean; portalOff?: boolean }> {
   try {
     const [row] = await queryRows(
-      `SELECT c.id::text, c.portal_enabled, c.status FROM client_users u JOIN clients c ON c.id = u.client_id WHERE u.user_id = $1`,
-      [userId],
+      `SELECT c.id::text, c.portal_enabled, c.status FROM client_users u JOIN clients c ON c.id = u.client_id WHERE u.user_id = $1 AND c.workspace_id = $2`,
+      [userId, wsId()],
     );
     if (!row) return { id: null, migrated: true };
     if (!row.portal_enabled || row.status === 'archived') return { id: null, migrated: true, portalOff: true };
@@ -167,7 +167,7 @@ export async function clientTime(clients: ClientRow[], start: string, end: strin
   const owners = new Map<string, number>();
   // Count every client a person is assigned to (all clients, not just the ones asked for).
   try {
-    for (const r of await queryRows(`SELECT employee_id::text AS id, count(*)::int AS n FROM client_members m JOIN clients c ON c.id = m.client_id AND c.status <> 'archived' GROUP BY 1`)) owners.set(r.id, r.n);
+    for (const r of await queryRows(`SELECT employee_id::text AS id, count(*)::int AS n FROM client_members m JOIN clients c ON c.id = m.client_id AND c.status <> 'archived' WHERE c.workspace_id = $1 GROUP BY 1`, [wsId()])) owners.set(r.id, r.n);
   } catch (e) { if (!isMissingSchema(e)) throw e; }
 
   const out = new Map<string, ClientTime>();
@@ -204,8 +204,8 @@ export async function clientTime(clients: ClientRow[], start: string, end: strin
   // Project time, with the same rules (and first-match order) as the Projects page.
   if (clients.some((c) => c.projects.length)) {
     const [projects, tasks] = await Promise.all([
-      queryRows(`SELECT id::text, name, client_id::text, match_apps, member_ids::text[] AS member_ids FROM projects WHERE NOT archived ORDER BY created_at`),
-      queryRows(`SELECT id::text, project_id::text, name, match_apps FROM project_tasks ORDER BY created_at`),
+      queryRows(`SELECT id::text, name, client_id::text, match_apps, member_ids::text[] AS member_ids FROM projects WHERE NOT archived AND workspace_id = $1 ORDER BY created_at`, [wsId()]),
+      queryRows(`SELECT id::text, project_id::text, name, match_apps FROM project_tasks WHERE workspace_id = $1 ORDER BY created_at`, [wsId()]),
     ]);
     const rules = projects.map((p: any) => ({
       id: p.id, name: p.name, apps: p.match_apps || [], members: p.member_ids || [],
@@ -255,7 +255,7 @@ export async function portalScope(user: { sub: string; role: string }, requested
   }
   if (!canViewClients) return { ok: false, status: 403, error: 'Your role can’t preview client portals' };
   try {
-    const rows = await queryRows(`SELECT id::text FROM clients WHERE status <> 'archived' ORDER BY lower(name)`);
+    const rows = await queryRows(`SELECT id::text FROM clients WHERE status <> 'archived' AND workspace_id = $1 ORDER BY lower(name)`, [wsId()]);
     const hit = rows.find((r: any) => r.id === requested) || rows[0];
     if (!hit) return { ok: false, status: 200, linked: false };
     return { ok: true, clientId: hit.id, preview: true };

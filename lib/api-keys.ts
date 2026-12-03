@@ -12,6 +12,7 @@
 import crypto from 'crypto';
 import type { NextRequest } from 'next/server';
 import { queryRows } from './db';
+import { bindWorkspace } from './tenant-context';
 import { isMissingSchema } from './access';
 
 export const INSIGHTS_MIGRATION_NEEDED = 'Run migrations/20261212_insights.sql on the database first.';
@@ -140,6 +141,7 @@ export async function authenticateApiKey(req: Pick<NextRequest, 'headers'>, scop
 
   let row: any;
   try {
+    // tenant-sql: global (the key itself says which workspace it belongs to; bound below)
     [row] = await queryRows(
       `SELECT id::text, workspace_id::text, scopes, rate_limit_per_min, expires_at, revoked_at, last_used_at FROM api_keys WHERE key_hash = $1`,
       [hashApiKey(token)],
@@ -171,10 +173,12 @@ export async function authenticateApiKey(req: Pick<NextRequest, 'headers'>, scop
   if (now - Math.max(dbLast, lastTouched.get(row.id) || 0) >= 60_000) {
     lastTouched.set(row.id, now);
     if (lastTouched.size > 5_000) lastTouched.clear();
-    queryRows(`UPDATE api_keys SET last_used_at = NOW(), last_used_ip = $2 WHERE id = $1`, [row.id, clientIp(req)])
+    queryRows(`UPDATE api_keys SET last_used_at = NOW(), last_used_ip = $2 WHERE id = $1 AND workspace_id = $3`, [row.id, clientIp(req), row.workspace_id])
       .catch((e) => console.warn('[api-keys] last-used update failed:', (e as Error)?.message || e));
   }
 
+  // Every query the API route runs from here on is for the key's workspace (tenantRoute holder).
+  bindWorkspace(row.workspace_id);
   return { ok: true, key: { keyId: row.id, workspaceId: row.workspace_id, scopes, rateLimit: limit }, headers };
 }
 

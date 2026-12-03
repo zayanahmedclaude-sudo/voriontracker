@@ -9,6 +9,11 @@ const SOCKET_EMIT_TIMEOUT_MS = 1500;
 // lib/auth.ts pulls in jsonwebtoken.
 const DEFAULT_WORKSPACE_ID = '00000000-0000-0000-0000-000000000001';
 
+// The server registers the tenant-context resolver here (lib/tenant-context.ts),
+// the same way lib/shifts does, so this file never imports node:async_hooks.
+let resolveSocketWorkspace: () => string = () => DEFAULT_WORKSPACE_ID;
+export function registerSocketWorkspaceResolver(fn: () => string) { resolveSocketWorkspace = fn; }
+
 export function getSocketServerUrl() {
   return SOCKET_SERVER_URL;
 }
@@ -21,8 +26,8 @@ export async function emitSocketEvent(
   const baseUrl = (SOCKET_SERVER_URL || '').replace(/\/$/, '');
   if (!baseUrl) return;
   // The relay only delivers inside this workspace's rooms.
-  // Phase 7.1: from tenant context (currentWorkspaceId()) instead of the default.
-  const workspaceId = options.workspaceId || DEFAULT_WORKSPACE_ID;
+  // Phase 7.1: the caller's workspace (tenant context), unless the caller names one.
+  const workspaceId = options.workspaceId || resolveSocketWorkspace();
 
   try {
     const controller = new AbortController();

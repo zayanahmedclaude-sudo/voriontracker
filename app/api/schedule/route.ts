@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server';
 import { err, ok, requireAuth } from '@/lib/api';
-import { queryRows } from '@/lib/db';
+import { queryRows, wsId } from '@/lib/db';
 import { isMissingSchema } from '@/lib/access';
 import { getAllDailyRows } from '@/lib/reports-handler';
 import { emitSocketEvent } from '@/lib/socket';
@@ -47,14 +47,14 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
       const dates = weekDates(start);
       const [{ shifts, migrated }, week, requests] = await Promise.all([
         effectiveShifts(ids, dates),
-        queryRows(`SELECT published_at, p.full_name AS published_by FROM schedule_weeks w LEFT JOIN public.profiles p ON p.id = w.published_by WHERE week_start = $1`, [start]).catch(() => []),
+        queryRows(`SELECT published_at, p.full_name AS published_by FROM schedule_weeks w LEFT JOIN public.profiles p ON p.id = w.published_by WHERE week_start = $1 AND w.workspace_id = $2`, [start, wsId()]).catch(() => []),
         queryRows(
           `SELECT r.id, r.kind, r.work_date::text AS work_date, r.reason, r.status, r.created_at, r.decision_note,
                   r.employee_id::text AS employee_id, p.full_name AS employee_name, sp.full_name AS swap_with_name
              FROM employee_requests r JOIN public.profiles p ON p.id = r.employee_id LEFT JOIN public.profiles sp ON sp.id = r.swap_with
-            WHERE r.kind IN ('leave', 'shift_swap') AND (r.status = 'pending' OR r.work_date BETWEEN $1 AND $2)
+            WHERE r.kind IN ('leave', 'shift_swap') AND (r.status = 'pending' OR r.work_date BETWEEN $1 AND $2) AND r.workspace_id = $3
             ORDER BY r.status = 'pending' DESC, r.created_at DESC LIMIT 100`,
-          [start, dates[6]],
+          [start, dates[6], wsId()],
         ).catch(() => []),
       ]);
       return ok({
@@ -82,17 +82,17 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
 
 async function setDay(employeeId: string, date: string, kind: string, start: string | null, end: string | null, by: string, note: string | null = null) {
   await queryRows(
-    `INSERT INTO shift_assignments (employee_id, work_date, kind, start_time, end_time, note, updated_by, updated_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
+    `INSERT INTO shift_assignments (employee_id, work_date, kind, start_time, end_time, note, updated_by, updated_at, workspace_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), $8)
      ON CONFLICT (employee_id, work_date) DO UPDATE SET kind = EXCLUDED.kind, start_time = EXCLUDED.start_time, end_time = EXCLUDED.end_time,
        note = EXCLUDED.note, excused = FALSE, updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
-    [employeeId, date, kind, start, end, note, by],
+    [employeeId, date, kind, start, end, note, by, wsId()],
   );
 }
 
 /** A week stops being "published" once someone edits it. */
 async function markDraft(date: string) {
-  await queryRows(`UPDATE schedule_weeks SET published_at = NULL WHERE week_start = $1`, [mondayOf(date)]);
+  await queryRows(`UPDATE schedule_weeks SET published_at = NULL WHERE week_start = $1 AND workspace_id = $2`, [mondayOf(date), wsId()]);
 }
 
 async function isTracked(id: string) {
@@ -111,7 +111,7 @@ export const PUT = tenantRoute(async function PUT(req: NextRequest) {
   try {
     if (!(await isTracked(employeeId))) return err('Pick a tracked person', 400);
     if (body?.reset) {
-      await queryRows(`DELETE FROM shift_assignments WHERE employee_id = $1 AND work_date = $2`, [employeeId, date]);
+      await queryRows(`DELETE FROM shift_assignments WHERE employee_id = $1 AND work_date = $2 AND workspace_id = $3`, [employeeId, date, wsId()]);
     } else {
       const kind = String(body?.kind || '');
       if (!['shift', 'off', 'leave'].includes(kind)) return err('Choose shift, day off or leave', 400);
@@ -141,9 +141,9 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
       const start = mondayOf(body.start);
       const dates = weekDates(start);
       await queryRows(
-        `INSERT INTO schedule_weeks (week_start, published_at, published_by) VALUES ($1, NOW(), $2)
-         ON CONFLICT (week_start) DO UPDATE SET published_at = NOW(), published_by = EXCLUDED.published_by`,
-        [start, user.sub],
+        `INSERT INTO schedule_weeks (week_start, published_at, published_by, workspace_id) VALUES ($1, NOW(), $2, $3)
+         ON CONFLICT (workspace_id, week_start) DO UPDATE SET published_at = NOW(), published_by = EXCLUDED.published_by`,
+        [start, user.sub, wsId()],
       );
       // Tell everyone with at least one shift that week (Messages + desktop app).
       const people = await trackedPeople();
@@ -157,8 +157,8 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
         const description = mine.map((s, i) => `${new Date(dates[i] + 'T12:00:00Z').toLocaleDateString('en-GB', { weekday: 'short', timeZone: 'UTC' })} ${s.kind === 'shift' ? `${s.start}–${s.end}` : s.kind === 'leave' ? 'Leave' : 'Off'}`).join(' · ');
         const metadata = { from_id: user.sub, from_name: user.name || null, week_start: start };
         const [row] = await queryRows(
-          `INSERT INTO alerts (employee_id, alert_type, title, description, severity, status, metadata) VALUES ($1, 'schedule_published', $2, $3, 'low', 'open', $4) RETURNING id, created_at`,
-          [p.id, title, description, metadata],
+          `INSERT INTO alerts (employee_id, alert_type, title, description, severity, status, metadata, workspace_id) VALUES ($1, 'schedule_published', $2, $3, 'low', 'open', $4, $5) RETURNING id, created_at`,
+          [p.id, title, description, metadata, wsId()],
         );
         await emitSocketEvent('new-alert', { id: row.id, employee_id: p.id, alert_type: 'schedule_published', title, description, severity: 'low', status: 'open', metadata, is_read: false, sent_at: row.created_at, created_at: row.created_at }, { toEmployeeId: p.id }).catch(() => {});
         told += 1;
@@ -195,10 +195,10 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
       const s = shifts.get(employeeId)!.get(date)!;
       const note = String(body?.note || '').slice(0, 200) || 'Excused';
       await queryRows(
-        `INSERT INTO shift_assignments (employee_id, work_date, kind, start_time, end_time, excused, note, updated_by, updated_at)
-         VALUES ($1, $2, $3, $4, $5, TRUE, $6, $7, NOW())
+        `INSERT INTO shift_assignments (employee_id, work_date, kind, start_time, end_time, excused, note, updated_by, updated_at, workspace_id)
+         VALUES ($1, $2, $3, $4, $5, TRUE, $6, $7, NOW(), $8)
          ON CONFLICT (employee_id, work_date) DO UPDATE SET excused = TRUE, note = EXCLUDED.note, updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
-        [employeeId, date, s.kind, s.start, s.end, note, user.sub],
+        [employeeId, date, s.kind, s.start, s.end, note, user.sub, wsId()],
       );
       return ok({ ok: true });
     }

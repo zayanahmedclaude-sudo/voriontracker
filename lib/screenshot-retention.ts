@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto';
+import { currentWorkspaceId } from '@/lib/tenant-context';
 import { getExistingColumns, queryRows, withTransaction } from '@/lib/db';
 import { loadHeldIds, loadRetention } from '@/lib/compliance';
 import { deleteR2Objects, getR2KeyFromUrl } from '@/lib/r2';
@@ -62,8 +63,11 @@ export function getScreenshotRetentionCutoff(now = new Date(), days = SCREENSHOT
   return new Date(now.getTime() - d * 24 * 60 * 60 * 1000);
 }
 
-/** `heldParam` (e.g. '$3') names a uuid[] parameter: people on legal hold, whose screenshots are kept. */
-export function buildScreenshotRetentionWhere(columns: ScreenshotStorageColumns, paramOffset = 0, heldParam?: string) {
+/**
+ * `heldParam` (e.g. '$3') names a uuid[] parameter: people on legal hold, whose screenshots are kept.
+ * `workspaceParam` (e.g. '$4') limits the clean-up to one workspace (Phase 7: every run is per workspace).
+ */
+export function buildScreenshotRetentionWhere(columns: ScreenshotStorageColumns, paramOffset = 0, heldParam?: string, workspaceParam?: string) {
   const cutoffParam = `$${paramOffset + 1}`;
   const storageChecks = [...columns.fullUrlColumns, ...columns.thumbnailUrlColumns]
     .concat(columns.objectKeyColumns)
@@ -82,7 +86,8 @@ export function buildScreenshotRetentionWhere(columns: ScreenshotStorageColumns,
     .map((column) => `(s.${column} LIKE 'screenshots/regular/default/%' OR s.${column} LIKE 'screenshots/thumbnails/default/%')`)
     .join(' OR ');
   return `
-    s.captured_at < ${cutoffParam}
+    s.captured_at < ${cutoffParam}${workspaceParam ? `
+    AND s.workspace_id = ${workspaceParam}::uuid` : ''}
     AND ${notExpired}
     AND (${storageChecks || 'FALSE'})
     AND (${safeProvider})
@@ -169,18 +174,19 @@ async function releaseLease(ownerId: string) {
   ).catch(() => undefined);
 }
 
-async function countEligible(cutoff: string, columns: ScreenshotStorageColumns, held: string[] = []) {
-  const where = buildScreenshotRetentionWhere(columns, 0, held.length ? '$2' : undefined);
-  const rows = await queryRows(`SELECT COUNT(*)::bigint AS count FROM screenshots s WHERE ${where}`, held.length ? [cutoff, held] : [cutoff]);
+async function countEligible(cutoff: string, columns: ScreenshotStorageColumns, held: string[], workspaceId: string) {
+  const where = buildScreenshotRetentionWhere(columns, 0, '$2', '$3');
+  // tenant-sql: scoped (the WHERE built above filters s.workspace_id = $3)
+  const rows = await queryRows(`SELECT COUNT(*)::bigint AS count FROM screenshots s WHERE ${where}`, [cutoff, held, workspaceId]);
   return Number(rows[0]?.count || 0);
 }
 
 /** Retention days and held people: explicit options win, else the workspace's settings. */
 async function resolvePolicy(options: RetentionOptions) {
-  const workspaceId = options.workspaceId || DEFAULT_WORKSPACE_ID;
+  const workspaceId = options.workspaceId || currentWorkspaceId();
   const days = options.days ?? (await loadRetention(workspaceId)).settings.screenshotsDays;
   const held = options.heldEmployeeIds ?? await loadHeldIds(workspaceId);
-  return { days, held };
+  return { days, held, workspaceId };
 }
 
 /**
@@ -188,15 +194,15 @@ async function resolvePolicy(options: RetentionOptions) {
  * and no writes (Privacy & compliance → Preview clean-up).
  */
 export async function previewScreenshotRetention(options: Pick<RetentionOptions, 'now' | 'days' | 'heldEmployeeIds' | 'workspaceId'> = {}) {
-  const { days, held } = await resolvePolicy(options);
+  const { days, held, workspaceId } = await resolvePolicy(options);
   const cutoff = getScreenshotRetentionCutoff(options.now, days).toISOString();
   const columns = await getStorageColumns();
-  return { cutoff, retentionDays: days, eligible: await countEligible(cutoff, columns, held) };
+  return { cutoff, retentionDays: days, eligible: await countEligible(cutoff, columns, held, workspaceId) };
 }
 
 export async function runScreenshotRetention(options: RetentionOptions = {}): Promise<ScreenshotRetentionResult> {
   const startedAt = Date.now();
-  const { days: retentionDays, held } = await resolvePolicy(options);
+  const { days: retentionDays, held, workspaceId } = await resolvePolicy(options);
   const heldPeople = held.length;
   const cutoff = getScreenshotRetentionCutoff(options.now, retentionDays).toISOString();
   const batchSize = clampPositiveInt(options.batchSize ?? process.env.SCREENSHOT_RETENTION_BATCH_SIZE, DEFAULT_RETENTION_BATCH_SIZE, 1, 10000);
@@ -231,7 +237,7 @@ export async function runScreenshotRetention(options: RetentionOptions = {}): Pr
 
     try {
     if (dryRun) {
-      rowsExpired = await countEligible(cutoff, columns, held);
+      rowsExpired = await countEligible(cutoff, columns, held, workspaceId);
       return {
         success: true,
         dryRun,
@@ -253,7 +259,7 @@ export async function runScreenshotRetention(options: RetentionOptions = {}): Pr
       ...columns.objectKeyColumns.map((column) => `${column} = NULL`),
       ...(columns.expirationColumn ? [`${columns.expirationColumn} = NOW()`] : []),
     ].join(', ');
-    const where = buildScreenshotRetentionWhere(columns, 0, held.length ? '$3' : undefined);
+    const where = buildScreenshotRetentionWhere(columns, 0, '$3', '$4');
 
     const refColumns = [...columns.fullUrlColumns, ...columns.thumbnailUrlColumns, ...columns.objectKeyColumns];
     let lastBatchFull = false;
@@ -262,6 +268,7 @@ export async function runScreenshotRetention(options: RetentionOptions = {}): Pr
       // never evidence/), then clear the links. A storage error rolls the batch
       // back, so no link is cleared while its file still exists.
       const updated = await withTransaction(async (client) => {
+        // tenant-sql: scoped (the WHERE built above filters s.workspace_id = $4)
         const candidates = await client.query(
           `SELECT s.id, ${refColumns.map((c) => `s.${c}`).join(', ')}
            FROM screenshots s
@@ -269,7 +276,7 @@ export async function runScreenshotRetention(options: RetentionOptions = {}): Pr
            ORDER BY s.captured_at ASC, s.id ASC
            LIMIT $2
            FOR UPDATE SKIP LOCKED`,
-          held.length ? [cutoff, batchSize, held] : [cutoff, batchSize],
+          [cutoff, batchSize, held, workspaceId],
         );
         if (!candidates.rows.length) return 0;
         const keys = new Set<string>();
@@ -283,8 +290,8 @@ export async function runScreenshotRetention(options: RetentionOptions = {}): Pr
         const deletable = [...keys].filter((k) => k.startsWith('screenshots/regular/') || k.startsWith('screenshots/thumbnails/'));
         if (deletable.length) filesDeleted += await deleteR2Objects(deletable);
         const result = await client.query(
-          `UPDATE screenshots SET ${assignments} WHERE id = ANY($1::uuid[]) RETURNING id`,
-          [candidates.rows.map((r: any) => r.id)],
+          `UPDATE screenshots SET ${assignments} WHERE id = ANY($1::uuid[]) AND workspace_id = $2 RETURNING id`,
+          [candidates.rows.map((r: any) => r.id), workspaceId],
         );
         return result.rowCount || 0;
       });

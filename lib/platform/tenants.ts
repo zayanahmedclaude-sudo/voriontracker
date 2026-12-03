@@ -1,9 +1,6 @@
 // Tenants for the platform console (Phase 7, P3).
 //
-// Until the tenant data layer ships (7.1), only workspaces, workspace_settings
-// and the newest tables carry workspace_id. Everything else (profiles,
-// devices, screenshots…) belongs to the default workspace, so usage numbers
-// are only computed for it; other workspaces show "not available yet".
+// Usage is computed per workspace from the tenant tables (all carry workspace_id).
 
 import { pq } from './db';
 
@@ -28,23 +25,24 @@ export type Usage = {
   lastActivity: string | null;
 };
 
-async function one<T>(sql: string, fallback: T): Promise<T> {
+async function one<T>(sql: string, params: unknown[], fallback: T): Promise<T> {
   try {
-    const [r] = await pq<{ v: T }>(sql);
+    const [r] = await pq<{ v: T }>(sql, params);
     return r?.v ?? fallback;
   } catch {
     return fallback; // table or column not there on this database
   }
 }
 
+/** Live usage of one workspace (every tenant table carries workspace_id since 7.1). */
 export async function workspaceUsage(workspaceId: string): Promise<Usage | null> {
-  if (workspaceId !== DEFAULT_WORKSPACE_ID) return null;
+  const p = [workspaceId];
   const [seatsUsed, devices, agentsOnline, screenshotsThisMonth, lastActivity] = await Promise.all([
-    one<number | null>(`SELECT count(*)::int AS v FROM public.profiles WHERE COALESCE(account_status, 'active') = 'active' AND role <> 'client'`, null),
-    one<number | null>(`SELECT count(*)::int AS v FROM public.devices WHERE status = 'active'`, null),
-    one<number | null>(`SELECT count(*)::int AS v FROM public.devices WHERE status = 'active' AND last_seen_at > now() - interval '5 minutes'`, null),
-    one<number | null>(`SELECT count(*)::int AS v FROM public.screenshots WHERE captured_at >= date_trunc('month', now())`, null),
-    one<string | null>(`SELECT max(last_seen_at) AS v FROM public.devices`, null),
+    one<number | null>(`SELECT count(*)::int AS v FROM public.profiles WHERE workspace_id = $1 AND COALESCE(account_status, 'active') = 'active' AND role <> 'client'`, p, null),
+    one<number | null>(`SELECT count(*)::int AS v FROM public.devices WHERE workspace_id = $1 AND status = 'active'`, p, null),
+    one<number | null>(`SELECT count(*)::int AS v FROM public.employee_status WHERE workspace_id = $1 AND last_activity > now() - interval '5 minutes' AND current_status IN ('working', 'idle', 'on_break')`, p, null),
+    one<number | null>(`SELECT count(*)::int AS v FROM public.screenshots WHERE workspace_id = $1 AND captured_at >= date_trunc('month', now())`, p, null),
+    one<string | null>(`SELECT GREATEST((SELECT max(last_seen_at) FROM public.devices WHERE workspace_id = $1), (SELECT max(last_activity) FROM public.employee_status WHERE workspace_id = $1)) AS v`, p, null),
   ]);
   return { seatsUsed, devices, agentsOnline, screenshotsThisMonth, lastActivity };
 }
@@ -53,7 +51,8 @@ export const TENANT_COLUMNS = `
   w.id, w.name, w.slug, w.status, w.plan, w.seat_limit, w.region, w.trial_ends_at, w.created_at,
   w.is_platform_home, w.suspended_at, w.suspended_reason, w.deleted_at,
   o.full_name AS owner_name, o.email AS owner_email,
-  e.ai_enabled, e.live_view_enabled, e.screenshots_enabled, e.usb_monitoring_enabled, e.screenshot_retention_days`;
+  e.ai_enabled, e.live_view_enabled, e.screenshots_enabled, e.usb_monitoring_enabled, e.screenshot_retention_days,
+  COALESCE(to_jsonb(e)->>'update_ring', 'stable') AS update_ring`;
 export const TENANT_FROM = `
   FROM workspaces w
   LEFT JOIN public.profiles o ON o.id = w.owner_id

@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server';
-import { getExistingColumns, queryRows } from '@/lib/db';
+import { getExistingColumns, queryRows, wsId } from '@/lib/db';
 import { requireAuth, err, ok } from '@/lib/api';
 import { LIVE_MONITORED_ROLES, canAccessLiveMonitor, normalizeRole } from '@/lib/roles';
 import { LIVE_HEARTBEAT_STALE_SECONDS } from '@/lib/status';
@@ -54,28 +54,29 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
     LEFT JOIN LATERAL (
       SELECT a.id AS attendance_id
       FROM attendance a
-      WHERE a.employee_id = p.id AND a.check_out IS NULL
+      WHERE a.employee_id = p.id AND a.workspace_id = p.workspace_id AND a.check_out IS NULL
       ORDER BY a.check_in DESC
       LIMIT 1
     ) aa ON true
     LEFT JOIN LATERAL (
       SELECT ${latestScreenshotUrlExpression} AS last_screenshot_url, s.captured_at
       FROM screenshots s
-      WHERE s.employee_id = p.id
+      WHERE s.employee_id = p.id AND s.workspace_id = p.workspace_id
       ORDER BY s.captured_at DESC
       LIMIT 1
     ) ls ON true
     LEFT JOIN LATERAL (
       SELECT dr.device_id, dr.hostname, dr.app_version, dr.os_platform, dr.os_version, dr.last_seen_at
       FROM device_registrations dr
-      WHERE dr.employee_id = p.id
+      WHERE dr.employee_id = p.id AND dr.workspace_id = p.workspace_id
       ORDER BY dr.last_seen_at DESC NULLS LAST, dr.updated_at DESC NULLS LAST
       LIMIT 1
     ) ld ON true
     WHERE p.role = ANY($1)
+      AND p.workspace_id = $2
       AND COALESCE(p.account_status, 'active') = 'active'
     ORDER BY p.full_name
-  `, [LIVE_MONITORED_ROLES]));
+  `, [LIVE_MONITORED_ROLES, wsId()]));
 
   const results = [];
   const forceCheckedOut = isWithinForcedCheckoutWindow(new Date(), workspaceTimeZone());

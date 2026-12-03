@@ -53,7 +53,10 @@ export const RETRY_BACKOFF_MIN = [1, 5, 30, 120, 360, 1440] as const;
 const CLAIM_BATCH = 50;
 const SEND_CONCURRENCY = 8;
 
-const defaultWorkspace = async () => (await import('./workforce-jobs')).DEFAULT_WORKSPACE_ID;
+// Phase 7.1: the workspace of the running request/job (tenant context). Dynamic
+// import keeps this module free of a static cycle; the async callers below run
+// inside the request's context, which AsyncLocalStorage carries into them.
+const defaultWorkspace = async () => (await import('./tenant-context')).currentWorkspaceId();
 
 // ---------------------------------------------------------------- signing
 
@@ -257,8 +260,8 @@ async function sendClaimed(d: Claimed, noRetry = false): Promise<SendResult> {
     `UPDATE webhook_deliveries SET attempts = $2, response_status = $3, response_ms = $4, error = $5, status = $6,
             delivered_at = CASE WHEN $6 = 'delivered' THEN NOW() ELSE delivered_at END,
             next_attempt_at = CASE WHEN $7::bigint IS NULL THEN next_attempt_at ELSE NOW() + ($7::bigint * INTERVAL '1 millisecond') END
-      WHERE id = $1`,
-    [d.id, attempts, result.status, result.ms, result.error, status, delay],
+      WHERE id = $1 AND workspace_id = $8`,
+    [d.id, attempts, result.status, result.ms, result.error, status, delay, d.workspace_id],
   );
   return result;
 }
@@ -359,8 +362,7 @@ export function emitRequestDecision(r: { id: unknown; kind: unknown; employee_id
   if (r?.kind === 'data_export' || r?.kind === 'data_erasure') return;
   void (async () => {
     try {
-      // Phase 7.1: filter profiles by workspace.
-      const [p] = await queryRows(`SELECT COALESCE(full_name, email) AS name FROM public.profiles WHERE id = $1`, [r.employee_id]);
+      const [p] = await queryRows(`SELECT COALESCE(full_name, email) AS name FROM public.profiles WHERE id = $1 AND workspace_id = $2`, [r.employee_id, await defaultWorkspace()]);
       emitWorkspaceEvent(status === 'approved' ? 'request.approved' : 'request.denied', {
         requestId: String(r.id), kind: r.kind,
         employee: { id: String(r.employee_id), name: p?.name ?? null },
@@ -406,13 +408,12 @@ export function checkShiftLate(employeeId: string, attendanceId: unknown, checkI
       // Same grace as the app's own "Late" status, so the webhook and Schedule always agree.
       if (minutesLate <= LATE_GRACE_MIN) return;
       // Deterministic once per shift: no earlier session in this shift's window.
-      // Phase 7.1: filter attendance / profiles by workspace.
       const [earlier] = await queryRows(
-        `SELECT 1 FROM attendance WHERE employee_id = $1 AND id::text <> $2 AND check_in >= $3 AND check_in <= $4 LIMIT 1`,
-        [employeeId, String(attendanceId), new Date(best.start - 3 * 3600_000).toISOString(), at.toISOString()],
+        `SELECT 1 FROM attendance WHERE employee_id = $1 AND id::text <> $2 AND check_in >= $3 AND check_in <= $4 AND workspace_id = $5 LIMIT 1`,
+        [employeeId, String(attendanceId), new Date(best.start - 3 * 3600_000).toISOString(), at.toISOString(), ws],
       );
       if (earlier) return;
-      const [p] = await queryRows(`SELECT COALESCE(full_name, email) AS name FROM public.profiles WHERE id = $1`, [employeeId]);
+      const [p] = await queryRows(`SELECT COALESCE(full_name, email) AS name FROM public.profiles WHERE id = $1 AND workspace_id = $2`, [employeeId, ws]);
       emitWorkspaceEvent('shift.late', {
         employee: { id: employeeId, name: p?.name ?? null },
         shiftDate: best.date, shiftStart: new Date(best.start).toISOString(), shiftTimeZone: best.zone,

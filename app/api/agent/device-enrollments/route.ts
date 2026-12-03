@@ -24,6 +24,7 @@ export const POST = tenantRoute(async function POST(req:NextRequest){
   await ensureMonitoringSchema();
   const migrated=await enrollmentCodesMigrated();
   if(!migrated){
+    // tenant-sql: global (only before migration 20261214, when every enrollment went to the default workspace)
     const [pending]=await sql`INSERT INTO pending_device_enrollments(device_name,requested_employee_name,public_key) VALUES(${deviceName},${employeeName},${publicKey}) RETURNING id,device_name,requested_employee_name,status,expires_at`;
     return ok({request:pending},201);
   }
@@ -37,8 +38,11 @@ export const POST = tenantRoute(async function POST(req:NextRequest){
 export const GET = tenantRoute(async function GET(req:NextRequest){
   const id=String(req.nextUrl.searchParams.get('id')||'');if(!UUID.test(id))return err('Invalid enrollment request',400);
   await ensureMonitoringSchema();
+  // tenant-sql: global (anonymous poll by the unguessable request id the device holds)
   const [request]=await sql`UPDATE pending_device_enrollments SET status='expired' WHERE id=${id} AND status='pending' AND expires_at<=NOW() RETURNING id`;
-  const [row]=await sql`SELECT id,status,expires_at,encrypted_token FROM pending_device_enrollments WHERE id=${id}`;
+  // tenant-sql: global (anonymous poll by the unguessable request id the device holds; it learns its workspace here)
+  const [row]=await sql`SELECT id,status,expires_at,encrypted_token,workspace_id::text AS workspace_id FROM pending_device_enrollments WHERE id=${id}`;
   if(!row)return err('Enrollment request not found',404);
-  return ok({request:{...row,encrypted_token:row.status==='approved'?row.encrypted_token:null}});
+  const approved=row.status==='approved';
+  return ok({request:{id:row.id,status:row.status,expires_at:row.expires_at,encrypted_token:approved?row.encrypted_token:null,workspace_id:approved?row.workspace_id:null}});
 });

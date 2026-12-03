@@ -1,9 +1,9 @@
 import { NextRequest } from 'next/server';
 import { err, ok, requireAuth } from '@/lib/api';
-import { queryRows } from '@/lib/db';
+import { queryRows, wsId } from '@/lib/db';
 import { isMissingSchema } from '@/lib/access';
 import { canDo } from '@/lib/workforce';
-import { DEFAULT_WORKSPACE_ID } from '@/lib/workforce-jobs';
+
 import {
   API_SCOPES, API_SCOPE_INFO, DEFAULT_RATE_LIMIT, INSIGHTS_MIGRATION_NEEDED, MAX_RATE_LIMIT,
   cleanRateLimit, cleanScopes, generateApiKey, keyStatus,
@@ -18,8 +18,6 @@ export const dynamic = 'force-dynamic';
 //                                             → { key } shown once
 //   DELETE ?id=                               revoke
 // Needs Developers r / c / d. Keys belong to one workspace.
-
-const WORKSPACE = DEFAULT_WORKSPACE_ID; // Phase 7.1: the signed-in person's workspace
 
 async function rights(user: { sub: string; role: string }) {
   const [c, u, d] = await Promise.all([
@@ -51,7 +49,7 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
         WHERE k.workspace_id = $1
         ORDER BY k.revoked_at IS NOT NULL, k.created_at DESC
         LIMIT 200`,
-      [WORKSPACE],
+      [wsId()],
     );
     return ok({
       migrated: true, ...meta,
@@ -90,7 +88,7 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
     const [row] = await queryRows(
       `INSERT INTO api_keys (workspace_id, name, prefix, key_hash, scopes, rate_limit_per_min, created_by, expires_at)
        VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8) RETURNING id::text, created_at`,
-      [WORKSPACE, name, prefix, hash, JSON.stringify(scopes), rate, user.sub, expiresAt],
+      [wsId(), name, prefix, hash, JSON.stringify(scopes), rate, user.sub, expiresAt],
     );
     // The full key is returned this once and never stored.
     return ok({ id: row.id, key, prefix, name, scopes: Object.keys(scopes), rateLimitPerMin: rate, expiresAt }, 201);
@@ -111,7 +109,7 @@ export const DELETE = tenantRoute(async function DELETE(req: NextRequest) {
     const rows = await queryRows(
       `UPDATE api_keys SET revoked_at = NOW(), revoked_by = $3
         WHERE id::text = $1 AND workspace_id = $2 AND revoked_at IS NULL RETURNING name`,
-      [id, WORKSPACE, user.sub],
+      [id, wsId(), user.sub],
     );
     if (!rows.length) return err('Key not found or already revoked', 404);
     return ok({ ok: true, name: rows[0].name });

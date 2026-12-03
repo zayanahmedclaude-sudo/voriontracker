@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server';
 import { err, ok, requireAuth } from '@/lib/api';
-import { queryRows } from '@/lib/db';
+import { queryRows, wsId } from '@/lib/db';
 import { isMissingSchema } from '@/lib/access';
 import { isIsoDate } from '@/lib/portal';
 import { addDays, currentShiftDate } from '@/lib/shifts';
@@ -26,8 +26,8 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
       `SELECT i.id::text, i.number, i.client_id::text, c.name AS client_name, i.period_start::text, i.period_end::text, i.minutes,
               i.rate::float8 AS rate, i.amount::float8 AS amount, i.currency, i.basis, i.status, i.created_at
          FROM client_invoices i JOIN clients c ON c.id = i.client_id
-        WHERE ($1::text IS NULL OR i.client_id::text = $1) ORDER BY i.created_at DESC LIMIT 500`,
-      [clientId || null],
+        WHERE ($1::text IS NULL OR i.client_id::text = $1) AND i.workspace_id = $2 ORDER BY i.created_at DESC LIMIT 500`,
+      [clientId || null, wsId()],
     );
     return ok({ invoices: rows });
   } catch (e) {
@@ -63,7 +63,7 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
     };
     // Numbers run CI-2001, CI-2002…; retry if two people create one at the same moment.
     for (let attempt = 0; attempt < 3; attempt++) {
-      const [{ n }] = await queryRows(`SELECT COALESCE(MAX(NULLIF(regexp_replace(number, '\\D', '', 'g'), '')::int), 2000) + 1 AS n FROM client_invoices`);
+      const [{ n }] = await queryRows(`SELECT COALESCE(MAX(NULLIF(regexp_replace(number, '\\D', '', 'g'), '')::int), 2000) + 1 AS n FROM client_invoices WHERE workspace_id = $1`, [wsId()]);
       try {
         const [row] = await queryRows(
           `INSERT INTO client_invoices (workspace_id, client_id, number, period_start, period_end, minutes, rate, amount, currency, basis, lines, created_by)
@@ -90,7 +90,7 @@ export const PATCH = tenantRoute(async function PATCH(req: NextRequest) {
   const body = await req.json().catch(() => ({}));
   if (body?.status !== 'void') return err('Only voiding is supported', 400);
   try {
-    const rows = await queryRows(`UPDATE client_invoices SET status = 'void' WHERE id::text = $1 RETURNING id`, [String(body?.id ?? '')]);
+    const rows = await queryRows(`UPDATE client_invoices SET status = 'void' WHERE id::text = $1 AND workspace_id = $2 RETURNING id`, [String(body?.id ?? ''), wsId()]);
     if (!rows.length) return err('Invoice not found', 404);
     return ok({ ok: true });
   } catch (e) {

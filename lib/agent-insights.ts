@@ -6,7 +6,7 @@
 
 import { queryRows } from './db';
 import { isMissingSchema } from './access';
-import { DEFAULT_WORKSPACE_ID } from './workforce-jobs';
+import { currentWorkspaceId } from './tenant-context';
 
 export type AgentAiTool = { id: string; titles: string[]; apps: string[] };
 export type AgentIntegrity = { enabled: boolean; jigglerProcesses: string[]; windowSec: number };
@@ -19,7 +19,7 @@ const lower = (list: unknown) => (Array.isArray(list) ? list : [])
   .map((v) => String(v || '').trim().toLowerCase())
   .filter(Boolean);
 
-export async function getAgentInsightsBundle(workspaceId = DEFAULT_WORKSPACE_ID): Promise<AgentInsightsBundle> {
+export async function getAgentInsightsBundle(workspaceId = currentWorkspaceId()): Promise<AgentInsightsBundle> {
   const empty: AgentInsightsBundle = { aiTools: [], integrity: { enabled: false, jigglerProcesses: [], windowSec: INPUT_WINDOW_SEC } };
   try {
     const [tools, settings] = await Promise.all([

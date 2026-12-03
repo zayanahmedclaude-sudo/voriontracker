@@ -1,9 +1,9 @@
 import { NextRequest } from 'next/server';
 import { err, ok, requireAuth } from '@/lib/api';
-import { queryRows } from '@/lib/db';
+import { queryRows, wsId } from '@/lib/db';
 import { isMissingSchema } from '@/lib/access';
 import { canDo } from '@/lib/workforce';
-import { DEFAULT_WORKSPACE_ID } from '@/lib/workforce-jobs';
+
 import {
   AI_TOOL_STATUSES, AI_USAGE_MIGRATION_NEEDED, cleanApps, cleanDomains, cleanName, cleanTitles, getAiTool, isUuid,
   listAiTools, mapTool, syncToolWebsiteBlocks, type AiTool, type AiToolStatus, type BlockSync,
@@ -66,7 +66,7 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
     const [row] = await queryRows(
       `INSERT INTO ai_tools (workspace_id, name, domains, title_keywords, app_names, created_by)
        VALUES ($1, $2, $3::text[], $4::text[], $5::text[], $6) RETURNING ${COLS}`,
-      [DEFAULT_WORKSPACE_ID, name.value, domains.value, titles.value, apps.value, user.sub],
+      [wsId(), name.value, domains.value, titles.value, apps.value, user.sub],
     );
     return ok({ tool: mapTool(row) }, 201);
   } catch (e: any) {
@@ -86,7 +86,7 @@ export const PATCH = tenantRoute(async function PATCH(req: NextRequest) {
   if (!isUuid(id)) return err('id is required', 400);
 
   const sets: string[] = [];
-  const values: unknown[] = [DEFAULT_WORKSPACE_ID, id];
+  const values: unknown[] = [wsId(), id];
   const next: Record<string, string[]> = {};
   const set = (col: string, v: unknown, cast = '') => { values.push(v); sets.push(`${col} = $${values.length}${cast}`); };
   if (body?.status !== undefined) {
@@ -146,7 +146,7 @@ export const DELETE = tenantRoute(async function DELETE(req: NextRequest) {
     // Remove the website blocks it added first (its usage rows go with it).
     const sync = tool.status === 'blocked' ? await blocksFor({ ...tool, status: 'not_reviewed' }) : {};
     if ('blockError' in sync && sync.blockError) return err('Couldn’t remove this tool’s website blocks, so it wasn’t deleted. Try again.', 500);
-    await queryRows(`DELETE FROM ai_tools WHERE workspace_id = $1 AND id = $2 AND is_builtin = FALSE`, [DEFAULT_WORKSPACE_ID, id]);
+    await queryRows(`DELETE FROM ai_tools WHERE workspace_id = $1 AND id = $2 AND is_builtin = FALSE`, [wsId(), id]);
     return ok({ success: true, ...sync });
   } catch (e: any) {
     if (isMissingSchema(e)) return err(AI_USAGE_MIGRATION_NEEDED, 503);

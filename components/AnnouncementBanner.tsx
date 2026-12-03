@@ -19,15 +19,19 @@ function dismissed(): string[] {
 export function AnnouncementBanner() {
   const { token } = useAuthStore();
   const [items, setItems] = useState<A[]>([]);
+  const [maintenance, setMaintenance] = useState<{ on: boolean; message: string } | null>(null);
 
   useEffect(() => {
     if (!token) return;
-    apiFetch<{ announcements: A[] }>('/api/announcements', { token, expect: 'json' })
-      .then((d) => { const gone = dismissed(); setItems(d.announcements.filter((a) => !gone.includes(a.id))); })
+    const load = () => apiFetch<{ announcements: A[]; maintenance?: { on: boolean; message: string } | null }>('/api/announcements', { token, expect: 'json' })
+      .then((d) => { const gone = dismissed(); setItems(d.announcements.filter((a) => !gone.includes(a.id))); setMaintenance(d.maintenance || null); })
       .catch(() => setItems([]));
+    void load();
+    const t = window.setInterval(load, 120_000); // maintenance can start or end while the page is open
+    return () => window.clearInterval(t);
   }, [token]);
 
-  if (!items.length) return null;
+  if (!items.length && !maintenance) return null;
   const close = (id: string) => {
     try { localStorage.setItem(KEY, JSON.stringify([...dismissed(), id].slice(-50))); } catch { /* private mode */ }
     setItems((x) => x.filter((a) => a.id !== id));
@@ -35,6 +39,12 @@ export function AnnouncementBanner() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 14 }}>
+      {maintenance && (
+        <div className="card row" role="alert" style={{ padding: '10px 14px', flexWrap: 'nowrap', gap: 10, borderColor: '#4A3A1A' }}>
+          <Icon name="alert" size={16} color="var(--amber)" />
+          <span style={{ flex: 1, fontSize: 13.5 }}><b style={{ fontWeight: 600 }}>Maintenance</b> <span className="sub">{maintenance.message || 'Shiftora is being updated. You can look around, but changes can’t be saved right now.'}</span></span>
+        </div>
+      )}
       {items.map((a) => (
         <div key={a.id} className="card row" role="status"
           style={{ padding: '10px 14px', flexWrap: 'nowrap', gap: 10, borderColor: a.tone === 'warning' ? '#4A3A1A' : undefined }}>

@@ -1,6 +1,6 @@
 // app/api/alerts/route.ts
 import { NextRequest, NextResponse } from 'next/server';
-import { getExistingColumns, queryRows, sql } from '@/lib/db';
+import { getExistingColumns, queryRows, sql, wsId } from '@/lib/db';
 import { requireAuth, ok, err, getErrorMessage } from '@/lib/api';
 import { canSendAlerts } from '@/lib/auth';
 import { emitSocketEvent } from '@/lib/socket';
@@ -159,7 +159,7 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
   const recipients = await sql`
     SELECT id
     FROM profiles
-    WHERE id = ${employee_id} AND role = ANY(${AGENT_TRACKED_ROLES})
+    WHERE id = ${employee_id} AND workspace_id = ${wsId()} AND role = ANY(${AGENT_TRACKED_ROLES})
     LIMIT 1
   `;
   if (!recipients.length) {
@@ -172,8 +172,8 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
   let inserted: any;
 
   if (hasModernSchema) {
-    const insertColumns = ['employee_id', 'alert_type', 'title', 'description'];
-    const insertValues = [employee_id, alert_type, title, description];
+    const insertColumns = ['workspace_id', 'employee_id', 'alert_type', 'title', 'description'];
+    const insertValues = [wsId(), employee_id, alert_type, title, description];
 
     if (columns.has('severity')) {
       insertColumns.push('severity');
@@ -190,12 +190,14 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
 
     const placeholders = insertValues.map((_, index) => `$${index + 1}`).join(', ');
     [inserted] = await queryRows(
+      // tenant-sql: scoped (insertColumns starts with workspace_id)
       `INSERT INTO alerts (${insertColumns.join(', ')}) VALUES (${placeholders}) RETURNING id`,
       insertValues,
     );
   } else {
     [inserted] = await sql`
       INSERT INTO alerts (
+        workspace_id,
         from_user_id,
         to_user_id,
         message,
@@ -203,6 +205,7 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
         sent_at
       )
       VALUES (
+        ${wsId()},
         ${user.sub},
         ${employee_id},
         ${description},
@@ -250,22 +253,22 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
         `
         SELECT ${modernAlertSelect(columns, hasIsReadColumn)}
         FROM alerts
-        WHERE employee_id = $1
+        WHERE employee_id = $1 AND workspace_id = $2
         ORDER BY ${orderByTimestamp}
         LIMIT 20
         `,
-        [user.sub],
+        [user.sub, wsId()],
       );
     } else {
       alerts = await queryRows(
         `
         SELECT id, from_user_id, to_user_id, message, is_read, ${sentAt}, ${createdAt}
         FROM alerts
-        WHERE to_user_id = $1
+        WHERE to_user_id = $1 AND workspace_id = $2
         ORDER BY ${orderByTimestamp}
         LIMIT 20
         `,
-        [user.sub],
+        [user.sub, wsId()],
       );
     }
 

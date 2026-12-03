@@ -1,11 +1,11 @@
 import { NextRequest } from 'next/server';
 import { requireAuth, ok, err } from '@/lib/api';
-import { sql, queryRows } from '@/lib/db';
+import { sql, queryRows, wsId } from '@/lib/db';
 import { ensureMonitoringSchema } from '@/lib/schema';
 import { agentOk } from '@/lib/agent-version';
 import { isMissingSchema } from '@/lib/access';
 import { LEGACY_NOTICE_TEXT, LEGACY_NOTICE_VERSION, loadNotices } from '@/lib/compliance';
-import { DEFAULT_WORKSPACE_ID } from '@/lib/workforce-jobs';
+
 import { tenantRoute } from '@/lib/tenant-context';
 
 // The monitoring notice the desktop app shows before tracking starts.
@@ -23,7 +23,7 @@ type Shown = { text: string; label: string; version: number | null };
 async function currentNotice(asked?: unknown): Promise<Shown> {
   let notices = null;
   try {
-    notices = await loadNotices(DEFAULT_WORKSPACE_ID);
+    notices = await loadNotices(wsId());
   } catch (e) {
     console.warn('[disclosure] notice lookup failed:', (e as Error)?.message || e);
   }
@@ -46,7 +46,7 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
   const rows = await sql`
     SELECT disclosure_acknowledged_at, disclosure_version
     FROM device_registrations
-    WHERE device_id = ${deviceId}
+    WHERE device_id = ${deviceId} AND workspace_id = ${wsId()}
     LIMIT 1
   `;
   const record = rows?.[0];
@@ -78,15 +78,15 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
 
   await sql`
     INSERT INTO device_registrations (
-      device_id, employee_id, hostname, os_platform, os_version, app_version,
+      workspace_id, device_id, employee_id, hostname, os_platform, os_version, app_version,
       install_scope, disclosure_acknowledged_at, disclosure_acknowledged_by,
       disclosure_version, is_company_device, last_seen_at, updated_at
     )
     VALUES (
-      ${deviceId}, ${user.sub}, ${hostname}, ${osPlatform}, ${osVersion}, ${appVersion},
+      ${wsId()}, ${deviceId}, ${user.sub}, ${hostname}, ${osPlatform}, ${osVersion}, ${appVersion},
       ${installScope}, NOW(), ${user.sub}, ${notice.label}, TRUE, NOW(), NOW()
     )
-    ON CONFLICT (device_id) DO UPDATE SET
+    ON CONFLICT (workspace_id, device_id) DO UPDATE SET
       employee_id = EXCLUDED.employee_id,
       hostname = COALESCE(EXCLUDED.hostname, device_registrations.hostname),
       os_platform = COALESCE(EXCLUDED.os_platform, device_registrations.os_platform),
@@ -103,9 +103,9 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
 
   await sql`
     INSERT INTO device_monitoring_acknowledgments (
-      device_id, employee_id, hostname, notice_text, notice_version
+      workspace_id, device_id, employee_id, hostname, notice_text, notice_version
     )
-    VALUES (${deviceId}, ${user.sub}, ${hostname}, ${notice.text}, ${notice.label})
+    VALUES (${wsId()}, ${deviceId}, ${user.sub}, ${hostname}, ${notice.text}, ${notice.label})
   `;
 
   // Consent to this notice version (first acceptance per person and version is kept).
@@ -116,7 +116,7 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
          VALUES ($1, $2, $3, $4, 'agent')
          ON CONFLICT (workspace_id, employee_id, notice_version)
          DO UPDATE SET device_id = COALESCE(monitoring_consents.device_id, EXCLUDED.device_id)`,
-        [DEFAULT_WORKSPACE_ID, user.sub, notice.version, deviceId],
+        [wsId(), user.sub, notice.version, deviceId],
       );
     } catch (e) {
       if (!isMissingSchema(e)) console.warn('[disclosure] consent not recorded:', (e as Error)?.message || e);

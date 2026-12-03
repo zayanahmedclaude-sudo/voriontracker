@@ -1,9 +1,9 @@
 import { NextRequest } from 'next/server';
 import { err, ok, requireAuth } from '@/lib/api';
-import { sql } from '@/lib/db';
+import { sql, wsId } from '@/lib/db';
 import { isMissingSchema } from '@/lib/access';
 import { canDo } from '@/lib/workforce';
-import { DEFAULT_WORKSPACE_ID } from '@/lib/workforce-jobs';
+
 import { tenantRoute } from '@/lib/tenant-context';
 
 export const dynamic = 'force-dynamic';
@@ -52,7 +52,7 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
     const rows = await sql`
       SELECT id, title, chart, position, created_at
       FROM briefing_pins
-      WHERE workspace_id = ${DEFAULT_WORKSPACE_ID} AND user_id = ${user.sub}
+      WHERE workspace_id = ${wsId()} AND user_id = ${user.sub}
       ORDER BY position, created_at
       LIMIT ${MAX_PINS}
     `;
@@ -76,9 +76,9 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
     // Cap check and insert in one statement (12 pins per person).
     const rows = await sql`
       INSERT INTO briefing_pins (workspace_id, user_id, title, chart, position)
-      SELECT ${DEFAULT_WORKSPACE_ID}, ${user.sub}, ${title}, ${JSON.stringify(chart)}::jsonb,
-        COALESCE((SELECT MAX(position) + 1 FROM briefing_pins WHERE workspace_id = ${DEFAULT_WORKSPACE_ID} AND user_id = ${user.sub}), 0)
-      WHERE (SELECT COUNT(*) FROM briefing_pins WHERE workspace_id = ${DEFAULT_WORKSPACE_ID} AND user_id = ${user.sub}) < ${MAX_PINS}
+      SELECT ${wsId()}, ${user.sub}, ${title}, ${JSON.stringify(chart)}::jsonb,
+        COALESCE((SELECT MAX(position) + 1 FROM briefing_pins WHERE workspace_id = ${wsId()} AND user_id = ${user.sub}), 0)
+      WHERE (SELECT COUNT(*) FROM briefing_pins WHERE workspace_id = ${wsId()} AND user_id = ${user.sub}) < ${MAX_PINS}
       RETURNING id, title, chart, position, created_at
     `;
     const r = rows?.[0];
@@ -99,7 +99,7 @@ export const DELETE = tenantRoute(async function DELETE(req: NextRequest) {
   try {
     const rows = await sql`
       DELETE FROM briefing_pins
-      WHERE id = ${id} AND workspace_id = ${DEFAULT_WORKSPACE_ID} AND user_id = ${user.sub}
+      WHERE id = ${id} AND workspace_id = ${wsId()} AND user_id = ${user.sub}
       RETURNING id
     `;
     if (!rows?.length) return err('Pin not found', 404);
@@ -121,7 +121,7 @@ export const PATCH = tenantRoute(async function PATCH(req: NextRequest) {
     // Only the caller's own pins move; unknown ids are ignored.
     await Promise.all(order.map((id, position) => sql`
       UPDATE briefing_pins SET position = ${position}
-      WHERE id = ${id} AND workspace_id = ${DEFAULT_WORKSPACE_ID} AND user_id = ${user.sub}
+      WHERE id = ${id} AND workspace_id = ${wsId()} AND user_id = ${user.sub}
     `));
     return ok({ ok: true });
   } catch (e: any) {

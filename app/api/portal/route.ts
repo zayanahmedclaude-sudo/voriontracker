@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server';
 import { err, ok, requireAuth } from '@/lib/api';
-import { queryRows } from '@/lib/db';
+import { queryRows, wsId } from '@/lib/db';
 import { getAllDailyRows } from '@/lib/reports-handler';
 import { isIsoDate } from '@/lib/portal';
 import { addDays, currentShiftDate, getTimelineWindowForDate, weekStartDate } from '@/lib/shifts';
@@ -42,7 +42,7 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
     const [time, { shifts }, shared] = await Promise.all([
       clientTime([client], weekStart, past[past.length - 1] || weekStart, rowsByDate),
       effectiveShifts(ids, [today]),
-      queryRows(`SELECT employee_id::text AS id, count(*)::int AS n FROM client_members m JOIN clients c ON c.id = m.client_id AND c.status <> 'archived' WHERE employee_id = ANY($1::uuid[]) GROUP BY 1`, [ids]),
+      queryRows(`SELECT employee_id::text AS id, count(*)::int AS n FROM client_members m JOIN clients c ON c.id = m.client_id AND c.status <> 'archived' WHERE employee_id = ANY($1::uuid[]) AND c.workspace_id = $2 GROUP BY 1`, [ids, wsId()]),
     ]);
     const t = time.get(client.id)!;
     const multi = new Set(shared.filter((r: any) => r.n > 1).map((r: any) => r.id));
@@ -102,11 +102,11 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
 
     const invoices = await queryRows(
       `SELECT id::text, number, period_start::text, period_end::text, minutes, rate::float8 AS rate, amount::float8 AS amount, currency, status, created_at
-         FROM client_invoices WHERE client_id = $1 ORDER BY created_at DESC LIMIT 50`,
-      [client.id],
+         FROM client_invoices WHERE client_id = $1 AND workspace_id = $2 ORDER BY created_at DESC LIMIT 50`,
+      [client.id, wsId()],
     );
     const hours = hoursOn(client.versions, clientToday(client.timeZone));
-    const allClients = scope.preview ? await queryRows(`SELECT id::text, name FROM clients WHERE status <> 'archived' ORDER BY lower(name)`) : [];
+    const allClients = scope.preview ? await queryRows(`SELECT id::text, name FROM clients WHERE status <> 'archived' AND workspace_id = $1 ORDER BY lower(name)`, [wsId()]) : [];
     const canShots = client.shareScreenshots && (await canDo(user.sub, user.role, 'shots', 'r'));
     return ok({
       migrated: true, linked: true, preview: scope.preview, clients: allClients,

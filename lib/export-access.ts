@@ -1,4 +1,4 @@
-import { sql } from '@/lib/db';
+import { sql, wsId } from '@/lib/db';
 import { checkRuntimeSchema } from '@/lib/schema';
 
 export type ExportAccessLogRecord = {
@@ -51,6 +51,7 @@ export async function createExportAccessLog(input: {
   await ensureExportAccessSchema();
   const rows = await sql`
     INSERT INTO export_access_logs (
+      workspace_id,
       actor_user_id,
       actor_name,
       actor_email,
@@ -61,6 +62,7 @@ export async function createExportAccessLog(input: {
       details
     )
     VALUES (
+      ${wsId()},
       ${input.actorUserId ?? null},
       ${input.actorName ?? null},
       ${input.actorEmail ?? null},
@@ -90,6 +92,7 @@ export async function listExportAccessLogs(limit = 100) {
       details,
       created_at
     FROM export_access_logs
+    WHERE workspace_id = ${wsId()}
     ORDER BY created_at DESC
     LIMIT ${Math.min(Math.max(limit, 1), 500)}
   `;

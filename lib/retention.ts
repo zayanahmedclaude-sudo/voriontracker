@@ -63,8 +63,8 @@ async function countOptional(sqlText: string, params: unknown[]): Promise<number
 }
 
 /** Everyone who can own monitoring data and isn't on hold. */
-async function peopleNotHeld(held: string[]) {
-  const rows = await queryRows(`SELECT id::text AS id FROM public.profiles`);
+async function peopleNotHeld(workspaceId: string, held: string[]) {
+  const rows = await queryRows(`SELECT id::text AS id FROM public.profiles WHERE workspace_id = $1`, [workspaceId]);
   return withoutHeld(rows.map((r: any) => r.id), held);
 }
 
@@ -73,7 +73,7 @@ async function peopleNotHeld(held: string[]) {
 async function deleteActivity(workspaceId: string, cutoff: Date, cutoffDay: string, held: string[], deadline: Deadline) {
   const out = { cutoff: cutoff.toISOString(), timelineEvents: 0, inputWindows: 0, aiToolUsage: 0, done: true };
   // timeline_events has no workspace column yet and is indexed by (employee_id, created_at): go person by person.
-  for (const id of await peopleNotHeld(held)) {
+  for (const id of await peopleNotHeld(workspaceId, held)) {
     if (!timeLeft(deadline)) { out.done = false; break; }
     const r = await deleteInBatches(
       `DELETE FROM timeline_events WHERE id IN (
@@ -102,22 +102,23 @@ async function deleteActivity(workspaceId: string, cutoff: Date, cutoffDay: stri
 }
 
 /** Deletes recording rows in a batch, their stored files first (a failed file delete keeps the rows). */
-async function deleteRecordingRows(whereSql: string, params: unknown[], deadline: Deadline) {
+async function deleteRecordingRows(workspaceId: string, whereSql: string, params: unknown[], deadline: Deadline) {
   let deleted = 0, files = 0;
+  const ws = `$${params.length + 1}`;
   while (timeLeft(deadline)) {
-    const rows = await queryRows(`SELECT id, blob_url, blob_path FROM recordings WHERE ${whereSql} LIMIT 500`, params);
+    const rows = await queryRows(`SELECT id, blob_url, blob_path FROM recordings WHERE workspace_id = ${ws} AND (${whereSql}) LIMIT 500`, [...params, workspaceId]);
     if (!rows.length) return { deleted, files, done: true };
     const keys = [...new Set(rows.map((r: any) => recordingKeyFromRow(r)).filter((k): k is string => !!k))];
     if (keys.length) files += await deleteR2Objects(keys);
-    deleted += await withTransaction(async (db) => (await db.query(`DELETE FROM recordings WHERE id = ANY($1::uuid[])`, [rows.map((r: any) => r.id)])).rowCount || 0);
+    deleted += await withTransaction(async (db) => (await db.query(`DELETE FROM recordings WHERE id = ANY($1::uuid[]) AND workspace_id = $2`, [rows.map((r: any) => r.id), workspaceId])).rowCount || 0);
     if (rows.length < 500) return { deleted, files, done: true };
   }
   return { deleted, files, done: false };
 }
 
-async function deleteRecordings(cutoff: Date, held: string[], deadline: Deadline) {
+async function deleteRecordings(workspaceId: string, cutoff: Date, held: string[], deadline: Deadline) {
   // Rows (with their files), then any recording files in storage without a row.
-  const rows = await deleteRecordingRows(`COALESCE(started_at, created_at) < $1 AND NOT (employee_id = ANY($2::uuid[]))`, [cutoff.toISOString(), held], deadline);
+  const rows = await deleteRecordingRows(workspaceId, `COALESCE(started_at, created_at) < $1 AND NOT (employee_id = ANY($2::uuid[]))`, [cutoff.toISOString(), held], deadline);
   const loose = timeLeft(deadline) ? await deleteRecordingFilesBefore(cutoff, held, deadline) : { files: 0, bytes: 0, done: false };
   return { cutoff: cutoff.toISOString(), recordings: rows.deleted, recordingFiles: rows.files + loose.files, bytesFreed: loose.bytes, done: rows.done && loose.done };
 }
@@ -143,7 +144,7 @@ export async function runRetention(workspaceId: string, date: string, now = new 
     : 'kept (no retention period)';
 
   const recordingCutoff = retentionCutoff(now, settings.recordingsDays);
-  details.recordings = recordingCutoff ? await deleteRecordings(recordingCutoff, held, deadline) : 'kept (no retention period)';
+  details.recordings = recordingCutoff ? await deleteRecordings(workspaceId, recordingCutoff, held, deadline) : 'kept (no retention period)';
 
   details.durationMs = Date.now() - started;
   return details;
@@ -230,16 +231,16 @@ const SHOT_BATCH = 500;
  * that batch are kept (nothing orphaned) and the error stops the erasure.
  * Screenshots under a flag review stay as evidence, like the retention job.
  */
-async function eraseScreenshots(employeeId: string, deadline: Deadline, counts: ErasureCounts) {
+async function eraseScreenshots(workspaceId: string, employeeId: string, deadline: Deadline, counts: ErasureCounts) {
   const cols = await getExistingColumns('screenshots', ['file_url', 'thumbnail_url', 'blob_url', 'r2_key']);
   const urlCols = ['file_url', 'thumbnail_url', 'blob_url'].filter((c) => cols.has(c));
   const select = ['s.id', ...urlCols.map((c) => `s.${c}`), ...(cols.has('r2_key') ? ['s.r2_key'] : [])].join(', ');
   let done = false;
   while (timeLeft(deadline)) {
     const batch = await queryRows(
-      `SELECT ${select} FROM screenshots s WHERE s.employee_id = $1
+      `SELECT ${select} FROM screenshots s WHERE s.employee_id = $1 AND s.workspace_id = $2
          AND NOT EXISTS (SELECT 1 FROM screenshot_flags f WHERE f.screenshot_id = s.id) LIMIT ${SHOT_BATCH}`,
-      [employeeId],
+      [employeeId, workspaceId],
     );
     if (!batch.length) { done = true; break; }
     const keys = new Set<string>();
@@ -249,7 +250,7 @@ async function eraseScreenshots(employeeId: string, deadline: Deadline, counts: 
     }
     if (keys.size) counts.screenshotFiles += await deleteR2Objects([...keys]);
     counts.screenshots += await withTransaction(async (db) => (await db.query(
-      `DELETE FROM screenshots WHERE id = ANY($1::uuid[]) AND employee_id = $2`, [batch.map((r: any) => r.id), employeeId],
+      `DELETE FROM screenshots WHERE id = ANY($1::uuid[]) AND employee_id = $2 AND workspace_id = $3`, [batch.map((r: any) => r.id), employeeId, workspaceId],
     )).rowCount || 0);
     if (batch.length < SHOT_BATCH) { done = true; break; }
   }
@@ -275,7 +276,7 @@ export async function erasePersonData(workspaceId: string, employeeId: string, b
 }
 
 async function eraseSteps(workspaceId: string, employeeId: string, deadline: Deadline, counts: ErasureCounts) {
-  const shots = await eraseScreenshots(employeeId, deadline, counts);
+  const shots = await eraseScreenshots(workspaceId, employeeId, deadline, counts);
   let done = shots.done;
   const steps: Array<[keyof ErasureCounts, string, unknown[]]> = [
     ['timelineEvents', `DELETE FROM timeline_events WHERE id IN (SELECT id FROM timeline_events WHERE employee_id = $1 LIMIT ${BATCH})`, [employeeId]],
@@ -293,7 +294,7 @@ async function eraseSteps(workspaceId: string, employeeId: string, deadline: Dea
   }
   // Recordings: rows with their files, then every recording file stored under the person.
   if (timeLeft(deadline)) {
-    const rows = await deleteRecordingRows(`employee_id = $1`, [employeeId], deadline);
+    const rows = await deleteRecordingRows(workspaceId, `employee_id = $1`, [employeeId], deadline);
     counts.recordings = rows.deleted;
     counts.recordingFiles = rows.files;
     if (!rows.done) done = false;

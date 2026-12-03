@@ -8,7 +8,7 @@ export type Tenant = {
   seat_limit: number | null; region: string; trial_ends_at: string | null; created_at: string; is_platform_home: boolean;
   suspended_at: string | null; suspended_reason: string | null; owner_name: string | null; owner_email: string | null;
   ai_enabled: boolean | null; live_view_enabled: boolean | null; screenshots_enabled: boolean | null; usb_monitoring_enabled: boolean | null;
-  screenshot_retention_days: number | null; usage: Usage;
+  screenshot_retention_days: number | null; update_ring?: 'early' | 'stable' | 'paused'; usage: Usage;
 };
 
 export const daysLeft = (iso: string | null) => (iso ? Math.max(0, Math.ceil((new Date(iso).getTime() - Date.now()) / 86_400_000)) : 0);

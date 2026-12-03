@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server';
 import { err, ok, requireAuth } from '@/lib/api';
-import { queryRows } from '@/lib/db';
+import { queryRows, wsId } from '@/lib/db';
 import { getAccess, isMissingSchema } from '@/lib/access';
 import { MODULE_KEYS, moduleDef, type ModuleKey } from '@/lib/access-model';
 import { normalizeRole, roleLabel } from '@/lib/roles';
@@ -33,10 +33,10 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
          FROM public.access_requests r
          JOIN public.profiles p ON p.id = r.requester_id
          LEFT JOIN public.profiles d ON d.id = r.decided_by
-        WHERE ($1::boolean OR r.requester_id = $2)
+        WHERE ($1::boolean OR r.requester_id = $2) AND r.workspace_id = $3
         ORDER BY (r.status = 'pending') DESC, r.created_at DESC
         LIMIT 200`,
-      [isSuper, user.sub],
+      [isSuper, user.sub, wsId()],
     );
     return ok(rows.map((r: any) => ({
       ...r,
@@ -57,11 +57,11 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
     const access = await getAccess(user.sub, user.role);
     if ((access.permissions[module] || '').includes('r')) return err('You already have access to this page', 400);
     const rows = await queryRows(
-      `INSERT INTO public.access_requests (requester_id, module, page, reason)
-       VALUES ($1, $2, $3, $4)
+      `INSERT INTO public.access_requests (requester_id, module, page, reason, workspace_id)
+       VALUES ($1, $2, $3, $4, $5)
        ON CONFLICT (requester_id, module) WHERE status = 'pending' DO UPDATE SET reason = COALESCE(EXCLUDED.reason, access_requests.reason)
        RETURNING id, (xmax = 0) AS created`,
-      [user.sub, module, String(body?.page || '').slice(0, 200) || null, reason],
+      [user.sub, module, String(body?.page || '').slice(0, 200) || null, reason, wsId()],
     );
     const label = moduleDef(module)?.label || module;
     const roleName = access.roleName || roleLabel(access.role);
@@ -83,9 +83,9 @@ export const PATCH = tenantRoute(async function PATCH(req: NextRequest) {
   try {
     const rows = await queryRows(
       `UPDATE public.access_requests SET status = $2, decided_by = $3, decided_at = now(), decision_note = $4
-        WHERE id = $1 AND status = 'pending'
+        WHERE id = $1 AND status = 'pending' AND workspace_id = $5
         RETURNING requester_id, module`,
-      [String(body?.id || ''), status, user.sub, note],
+      [String(body?.id || ''), status, user.sub, note, wsId()],
     );
     if (!rows[0]) return err('This request was already decided', 409);
     const label = moduleDef(rows[0].module)?.label || rows[0].module;
@@ -96,11 +96,11 @@ export const PATCH = tenantRoute(async function PATCH(req: NextRequest) {
     // Current alerts schema first (employee_id/title/description, as /api/alerts
     // writes it); the older from/to/message layout as a fallback.
     await queryRows(
-      `INSERT INTO public.alerts (employee_id, alert_type, title, description) VALUES ($1, 'access_request', $2, $3)`,
-      [rows[0].requester_id, status === 'approved' ? 'Access request approved' : 'Access request not approved', message],
+      `INSERT INTO public.alerts (employee_id, alert_type, title, description, workspace_id) VALUES ($1, 'access_request', $2, $3, $4)`,
+      [rows[0].requester_id, status === 'approved' ? 'Access request approved' : 'Access request not approved', message, wsId()],
     ).catch(() => queryRows(
-      `INSERT INTO public.alerts (from_user_id, to_user_id, message) VALUES ($1, $2, $3)`,
-      [user.sub, rows[0].requester_id, message],
+      `INSERT INTO public.alerts (from_user_id, to_user_id, message, workspace_id) VALUES ($1, $2, $3, $4)`,
+      [user.sub, rows[0].requester_id, message, wsId()],
     )).catch((e: any) => console.warn('[access/requests] alert not sent:', e?.message || e));
     return ok({ id: body.id, status });
   } catch (e) { return fail(e, 'Couldn’t update the request'); }

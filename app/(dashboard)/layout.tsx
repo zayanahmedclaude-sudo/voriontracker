@@ -31,6 +31,7 @@ import { canUse, moduleForPath, type ModuleKey, type PermissionMap } from '@/lib
 import { canManageSecurity, isAgentTrackedRole, isPortalOnlyRole } from '@/lib/roles';
 import { NoAccess } from '@/components/NoAccess';
 import { AnnouncementBanner } from '@/components/AnnouncementBanner';
+import { SupportSessionBanner } from '@/components/SupportSessionBanner';
 
 const DEFAULT_IDLE_TIMEOUT_MIN = 30;
 const WEB_LAST_ACTIVITY_KEY = 'worktrack-last-activity-at';
@@ -360,6 +361,14 @@ function Frame({ nav, role, user, theme, onToggleTheme, onSignOut, children }: {
     }, 1500);
     return () => clearTimeout(t);
   }, [offPortal, router]);
+  // Clients only see the pages in their own menu (the portal and what it links
+  // to); a typed staff address sends them to their start page instead of
+  // showing a page full of "Forbidden" errors.
+  const clientPaths = useMemo(() => [...nav.flatMap((g) => g.items.map((i) => i.href)), '/account', '/invoice'], [nav]);
+  const offClientArea = role === 'client' && !!access && !clientPaths.some((p) => isActive(path, p));
+  useEffect(() => {
+    if (offClientArea) router.replace(firstPage);
+  }, [offClientArea, firstPage, router]);
   const [navOpen, setNavOpen] = useState(false);
   const roleLabel = access?.roleName || getRoleLabel(role);
   const today = td.date(new Date(), td.zone, { weekday: true, short: true });
@@ -490,9 +499,12 @@ function Frame({ nav, role, user, theme, onToggleTheme, onSignOut, children }: {
             </div>
           </div>
 
+          <SupportSessionBanner />
           <AnnouncementBanner />
           {offPortal
             ? <div className="empty">Taking you to My day…</div>
+            : offClientArea
+            ? <div className="empty">Taking you to your portal…</div>
             : blocked
             ? (roleOnly && !roleOnly[1](role)
               ? <NoAccess home={firstPage} label={ROLE_ONLY_LABELS[roleOnly[0]]} />

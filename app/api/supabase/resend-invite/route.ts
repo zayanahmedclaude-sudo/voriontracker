@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server';
 import { requireRole, ok, err } from '@/lib/api';
 import { resendInvite, resendVerification, UserServiceError } from '@/lib/user';
-import { sql } from '@/lib/db';
+import { sql, wsId } from '@/lib/db';
 import { isHrRestrictedRole, normalizeRole } from '@/lib/roles';
 import { tenantRoute } from '@/lib/tenant-context';
 
@@ -19,7 +19,7 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
   if (!email) return err('email is required', 400);
   if (!['invite', 'verification'].includes(type)) return err('type must be invite or verification', 400);
   if (normalizeRole(auth.role) === 'hr') {
-    const [targetUser] = await sql`SELECT role FROM public.profiles WHERE LOWER(email) = ${email} LIMIT 1`;
+    const [targetUser] = await sql`SELECT role FROM public.profiles WHERE LOWER(email) = ${email} AND workspace_id = ${wsId()} LIMIT 1`;
     if (isHrRestrictedRole(normalizeRole(targetUser?.role))) {
       return err('HR cannot modify super admin, admin, or executive accounts.', 403);
     }

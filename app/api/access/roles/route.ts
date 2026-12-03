@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server';
 import crypto from 'crypto';
 import { err, ok, requireAuth } from '@/lib/api';
-import { queryRows } from '@/lib/db';
+import { queryRows, wsId } from '@/lib/db';
 import { invalidateAccessCache, isMissingSchema, loadStoredRoles } from '@/lib/access';
 import { BUILT_IN_ROLES, DEFAULT_PERMISSIONS, ROLE_DESCRIPTIONS, ROLE_SCOPE, clampPermissions, effectivePermissions } from '@/lib/access-model';
 import { isInactiveAccountStatus, normalizeRole, roleLabel, type Role } from '@/lib/roles';
@@ -34,11 +34,11 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
     let migrated = true;
     let people: Array<{ id: string; full_name: string; email: string; role: string; access_role: string | null; account_status: string | null }> = [];
     try {
-      people = await queryRows(`SELECT id, full_name, email, role, access_role, account_status FROM public.profiles ORDER BY full_name`);
+      people = await queryRows(`SELECT id, full_name, email, role, access_role, account_status FROM public.profiles WHERE workspace_id = $1 ORDER BY full_name`, [wsId()]);
     } catch (e) {
       if (!isMissingSchema(e)) throw e;
       migrated = false;
-      people = await queryRows(`SELECT id, full_name, email, role, NULL::text AS access_role, account_status FROM public.profiles ORDER BY full_name`);
+      people = await queryRows(`SELECT id, full_name, email, role, NULL::text AS access_role, account_status FROM public.profiles WHERE workspace_id = $1 ORDER BY full_name`, [wsId()]);
     }
     const active = people.filter((p) => !isInactiveAccountStatus(p.account_status));
     const customKeys = new Set([...stored.values()].filter((r) => r.is_custom).map((r) => r.key));
@@ -90,9 +90,9 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
     const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 30) || 'role';
     const key = `custom_${slug}_${crypto.randomBytes(2).toString('hex')}`;
     await queryRows(
-      `INSERT INTO public.access_roles (key, name, description, base_role, is_custom, permissions, require_2fa, blur_screenshots, updated_by)
-       VALUES ($1, $2, $3, $4, true, $5::jsonb, $6, $7, $8)`,
-      [key, name, String(body?.description || '').trim().slice(0, 200) || null, baseRole, JSON.stringify(permissions), !!source?.require_2fa, !!source?.blur_screenshots, user.sub],
+      `INSERT INTO public.access_roles (key, name, description, base_role, is_custom, permissions, require_2fa, blur_screenshots, updated_by, workspace_id)
+       VALUES ($1, $2, $3, $4, true, $5::jsonb, $6, $7, $8, $9)`,
+      [key, name, String(body?.description || '').trim().slice(0, 200) || null, baseRole, JSON.stringify(permissions), !!source?.require_2fa, !!source?.blur_screenshots, user.sub, wsId()],
     );
     invalidateAccessCache();
     return ok({ key }, 201);
@@ -119,11 +119,11 @@ export const PUT = tenantRoute(async function PUT(req: NextRequest) {
     const require2fa = body?.require2fa !== undefined ? !!body.require2fa : !!existing?.require_2fa;
     const blur = body?.blurScreenshots !== undefined ? !!body.blurScreenshots : !!existing?.blur_screenshots;
     await queryRows(
-      `INSERT INTO public.access_roles (key, name, description, base_role, is_custom, permissions, require_2fa, blur_screenshots, updated_by)
-       VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9)
-       ON CONFLICT (key) DO UPDATE SET name = EXCLUDED.name, description = EXCLUDED.description, permissions = EXCLUDED.permissions,
+      `INSERT INTO public.access_roles (key, name, description, base_role, is_custom, permissions, require_2fa, blur_screenshots, updated_by, workspace_id)
+       VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10)
+       ON CONFLICT (workspace_id, key) DO UPDATE SET name = EXCLUDED.name, description = EXCLUDED.description, permissions = EXCLUDED.permissions,
          require_2fa = EXCLUDED.require_2fa, blur_screenshots = EXCLUDED.blur_screenshots, updated_by = EXCLUDED.updated_by, updated_at = now()`,
-      [key, name, description, baseRole, !!existing?.is_custom, JSON.stringify(permissions), require2fa, blur, user.sub],
+      [key, name, description, baseRole, !!existing?.is_custom, JSON.stringify(permissions), require2fa, blur, user.sub, wsId()],
     );
     invalidateAccessCache();
     return ok({ key, permissions });
@@ -138,7 +138,7 @@ export const PATCH = tenantRoute(async function PATCH(req: NextRequest) {
   const userId = String(body?.userId || '');
   const roleKey = body?.roleKey ? String(body.roleKey) : null;
   try {
-    const rows = await queryRows(`SELECT id, role FROM public.profiles WHERE id = $1`, [userId]);
+    const rows = await queryRows(`SELECT id, role FROM public.profiles WHERE id = $1 AND workspace_id = $2`, [userId, wsId()]);
     if (!rows[0]) return err('Person not found', 404);
     if (roleKey) {
       const role = (await loadStoredRoles()).get(roleKey);
@@ -147,7 +147,7 @@ export const PATCH = tenantRoute(async function PATCH(req: NextRequest) {
         return err(`${role.name} is based on ${roleLabel(role.base_role)}. Change this person’s role to ${roleLabel(role.base_role)} in People first.`, 400);
       }
     }
-    await queryRows(`UPDATE public.profiles SET access_role = $2 WHERE id = $1`, [userId, roleKey]);
+    await queryRows(`UPDATE public.profiles SET access_role = $2 WHERE id = $1 AND workspace_id = $3`, [userId, roleKey, wsId()]);
     invalidateAccessCache(userId);
     return ok({ userId, roleKey });
   } catch (e) { return fail(e, 'Couldn’t change the person’s role'); }
@@ -160,9 +160,9 @@ export const DELETE = tenantRoute(async function DELETE(req: NextRequest) {
   try {
     if (BUILT_IN_ROLES.includes(key as Role)) {
       // "Reset to defaults" for a built-in role.
-      await queryRows(`DELETE FROM public.access_roles WHERE key = $1 AND is_custom = false`, [key]);
+      await queryRows(`DELETE FROM public.access_roles WHERE key = $1 AND is_custom = false AND workspace_id = $2`, [key, wsId()]);
     } else {
-      const rows = await queryRows(`DELETE FROM public.access_roles WHERE key = $1 AND is_custom = true RETURNING key`, [key]);
+      const rows = await queryRows(`DELETE FROM public.access_roles WHERE key = $1 AND is_custom = true AND workspace_id = $2 RETURNING key`, [key, wsId()]);
       if (!rows[0]) return err('Role not found', 404);
     }
     invalidateAccessCache();

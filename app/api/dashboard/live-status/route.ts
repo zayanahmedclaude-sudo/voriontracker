@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server';
-import { sql } from '@/lib/db';
+import { sql, wsId } from '@/lib/db';
 import { requireAuth, ok, err } from '@/lib/api';
 import { AGENT_TRACKED_ROLES, canViewReports, isSelfScopedRole, normalizeRole } from '@/lib/roles';
 import { ensureMonitoringSchema } from '@/lib/schema';
@@ -74,7 +74,7 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
           FROM client_assignments ca
           JOIN public.profiles p ON p.id = ca.employee_id
           LEFT JOIN employee_status es ON es.employee_id = p.id
-          WHERE ca.client_id = ${user.sub}
+          WHERE ca.client_id = ${user.sub} AND ca.workspace_id = ${wsId()}
           ORDER BY es.updated_at DESC NULLS LAST
         `
       : sql`
@@ -89,6 +89,7 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
           FROM public.profiles p
           LEFT JOIN employee_status es ON es.employee_id = p.id
           WHERE p.role = ANY(${AGENT_TRACKED_ROLES})
+            AND p.workspace_id = ${wsId()}
             AND COALESCE(p.account_status, 'active') = 'active'
             AND (
               (${isEmployee} = true AND p.id = ${user.sub})

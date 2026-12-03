@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server';
-import { sql } from '@/lib/db';
+import { sql, wsId } from '@/lib/db';
 import { requireAuth, err, ok } from '@/lib/api';
 import { canMonitorAll, normalizeRole } from '@/lib/roles';
 import { tenantRoute } from '@/lib/tenant-context';
@@ -19,7 +19,7 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
       SELECT s.incident_key, s.status, s.note, s.snoozed_until, s.updated_at, p.full_name AS updated_by_name
       FROM security_incident_status s
       LEFT JOIN public.profiles p ON p.id = s.updated_by
-      WHERE s.updated_at > NOW() - INTERVAL '120 days'
+      WHERE s.updated_at > NOW() - INTERVAL '120 days' AND s.workspace_id = ${wsId()}
     `;
     return ok(rows);
   } catch (e: any) {
@@ -40,9 +40,9 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
   const snoozedUntil = status === 'snoozed' ? new Date(Date.now() + 24 * 3_600_000).toISOString() : null;
   try {
     const [row] = await sql`
-      INSERT INTO security_incident_status (incident_key, status, note, snoozed_until, updated_by, updated_at)
-      VALUES (${key}, ${status}, ${note}, ${snoozedUntil}, ${user.sub}, NOW())
-      ON CONFLICT (incident_key) DO UPDATE
+      INSERT INTO security_incident_status (workspace_id, incident_key, status, note, snoozed_until, updated_by, updated_at)
+      VALUES (${wsId()}, ${key}, ${status}, ${note}, ${snoozedUntil}, ${user.sub}, NOW())
+      ON CONFLICT (workspace_id, incident_key) DO UPDATE
         SET status = EXCLUDED.status, note = EXCLUDED.note, snoozed_until = EXCLUDED.snoozed_until,
             updated_by = EXCLUDED.updated_by, updated_at = NOW()
       RETURNING incident_key, status, snoozed_until

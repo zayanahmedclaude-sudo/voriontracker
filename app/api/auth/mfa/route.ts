@@ -1,7 +1,8 @@
 import { NextRequest } from 'next/server';
 import { corsHeaders, err, ok, options, requireAuth } from '@/lib/api';
 import { verifyStepToken } from '@/lib/auth';
-import { queryRows } from '@/lib/db';
+import { queryRows, wsId } from '@/lib/db';
+import { bindWorkspace } from '@/lib/tenant-context';
 import { isMissingSchema } from '@/lib/access';
 import { getMfaState, loadLoginProfile, sessionBody } from '@/lib/login';
 import { isInactiveAccountStatus } from '@/lib/roles';
@@ -38,6 +39,11 @@ async function who(req: NextRequest, body: any): Promise<{ userId: string; viaSt
   if (body?.mfaToken) {
     const step = verifyStepToken<{ sub: string }>(body.mfaToken, 'mfa');
     if (!step?.sub) return err('Your sign-in expired. Enter your password again.', 401, corsHeaders(req));
+    // The half-signed-in person has no session token yet: bind the request to their company.
+    // tenant-sql: global (find the workspace of the person the step token names)
+    const [owner] = await queryRows(`SELECT workspace_id::text AS ws FROM public.profiles WHERE id = $1`, [step.sub]);
+    if (!owner?.ws) return err('Your sign-in expired. Enter your password again.', 401, corsHeaders(req));
+    bindWorkspace(owner.ws);
     return { userId: step.sub, viaStep: true };
   }
   const user = await requireAuth(req);
@@ -46,7 +52,7 @@ async function who(req: NextRequest, body: any): Promise<{ userId: string; viaSt
 }
 
 async function loadMfa(userId: string) {
-  const rows = await queryRows(`SELECT email, role, totp_secret, totp_enabled, totp_recovery_codes, totp_last_step FROM public.profiles WHERE id = $1`, [userId]);
+  const rows = await queryRows(`SELECT email, role, totp_secret, totp_enabled, totp_recovery_codes, totp_last_step FROM public.profiles WHERE id = $1 AND workspace_id = $2`, [userId, wsId()]);
   return rows[0] || null;
 }
 
@@ -81,7 +87,7 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
     if (action === 'setup') {
       if (row.totp_enabled) return err('Two-step sign-in is already on. Turn it off first to switch apps.', 409, corsHeaders(req));
       const secret = newTotpSecret();
-      await queryRows(`UPDATE public.profiles SET totp_secret = $2, totp_enabled = false WHERE id = $1`, [userId, encryptSecret(secret)]);
+      await queryRows(`UPDATE public.profiles SET totp_secret = $2, totp_enabled = false WHERE id = $1 AND workspace_id = $3`, [userId, encryptSecret(secret), wsId()]);
       return ok({ secret, uri: otpauthUri(secret, row.email) }, 200, corsHeaders(req));
     }
 
@@ -94,8 +100,8 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
       if (step == null) { fail(userId); return err('That code didn’t match. Check the time on your phone and try the newest code.', 400, corsHeaders(req)); }
       const { codes, hashes } = newRecoveryCodes();
       await queryRows(
-        `UPDATE public.profiles SET totp_enabled = true, totp_enabled_at = now(), totp_recovery_codes = $2, totp_last_step = $3 WHERE id = $1`,
-        [userId, hashes, step],
+        `UPDATE public.profiles SET totp_enabled = true, totp_enabled_at = now(), totp_recovery_codes = $2, totp_last_step = $3 WHERE id = $1 AND workspace_id = $4`,
+        [userId, hashes, step, wsId()],
       );
       attempts.delete(userId);
       const session = viaStep ? await finish(req, userId) : null;
@@ -110,11 +116,11 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
         const hash = hashRecoveryCode(body.recoveryCode);
         const codes: string[] = Array.isArray(row.totp_recovery_codes) ? row.totp_recovery_codes : [];
         if (!codes.includes(hash)) { fail(userId); return err('That recovery code isn’t valid or was already used.', 400, corsHeaders(req)); }
-        await queryRows(`UPDATE public.profiles SET totp_recovery_codes = array_remove(totp_recovery_codes, $2) WHERE id = $1`, [userId, hash]);
+        await queryRows(`UPDATE public.profiles SET totp_recovery_codes = array_remove(totp_recovery_codes, $2) WHERE id = $1 AND workspace_id = $3`, [userId, hash, wsId()]);
       } else {
         const step = verifyTotp(decryptSecret(row.totp_secret), body.code, row.totp_last_step == null ? null : Number(row.totp_last_step));
         if (step == null) { fail(userId); return err('That code didn’t match. Try the newest code in your app.', 400, corsHeaders(req)); }
-        await queryRows(`UPDATE public.profiles SET totp_last_step = $2 WHERE id = $1`, [userId, step]);
+        await queryRows(`UPDATE public.profiles SET totp_last_step = $2 WHERE id = $1 AND workspace_id = $3`, [userId, step, wsId()]);
       }
       attempts.delete(userId);
       const session = await finish(req, userId);
@@ -150,8 +156,8 @@ export const DELETE = tenantRoute(async function DELETE(req: NextRequest) {
     if (tooMany(user.sub)) return err('Too many wrong codes. Wait 10 minutes and try again.', 429);
     if (verifyTotp(decryptSecret(row.totp_secret), body?.code) == null) { fail(user.sub); return err('Enter a current code from your app to turn this off.', 400); }
     await queryRows(
-      `UPDATE public.profiles SET totp_enabled = false, totp_secret = NULL, totp_recovery_codes = NULL, totp_enabled_at = NULL, totp_last_step = NULL WHERE id = $1`,
-      [user.sub],
+      `UPDATE public.profiles SET totp_enabled = false, totp_secret = NULL, totp_recovery_codes = NULL, totp_enabled_at = NULL, totp_last_step = NULL WHERE id = $1 AND workspace_id = $2`,
+      [user.sub, wsId()],
     );
     return ok({ enabled: false });
   } catch (e: any) {

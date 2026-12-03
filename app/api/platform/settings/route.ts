@@ -1,4 +1,5 @@
 import { NextRequest } from 'next/server';
+import { clearPlatformRuntimeCache } from '@/lib/platform-runtime';
 import { pq } from '@/lib/platform/db';
 import { clientIp, pErr, pOk, platformAudit, requireStaff } from '@/lib/platform/auth';
 import { PLANS } from '@/lib/platform/tenants';
@@ -8,13 +9,12 @@ export const dynamic = 'force-dynamic';
 // Platform settings (prototype pPSet): General, Signup & trials, Maintenance mode.
 // Every staff member can read them; only a Platform owner can change them.
 //
-// Self-serve signup can't be turned on yet: new workspaces would share data
-// until tenant isolation (7.1–7.2) and the signup flow (7.5) ship.
-// Maintenance mode is stored; the tenant app starts honouring it with 7.3.
+// Self-serve signup (app/(auth)/signup) is controlled here; maintenance mode
+// makes the tenant web app read-only (lib/api.ts) and shows its message.
 
 const SELECT = `SELECT product_name, support_email, default_region, default_plan, signup_enabled, approve_new_workspaces,
   require_work_email, blocked_email_domains, trial_days, maintenance_mode, maintenance_message,
-  staff_ip_allow::text[] AS staff_ip_allow, min_agent_version, updated_at,
+  staff_ip_allow::text[] AS staff_ip_allow, min_agent_version, to_jsonb(platform_settings)->>'stable_agent_version' AS stable_agent_version, updated_at,
   (SELECT full_name FROM platform_staff WHERE id = platform_settings.updated_by) AS updated_by_name
   FROM platform_settings WHERE id = 1`;
 
@@ -22,7 +22,7 @@ const LABELS: Record<string, string> = {
   product_name: 'Product name', support_email: 'Support email', default_region: 'Default region', default_plan: 'Default plan',
   approve_new_workspaces: 'Approve each new workspace by hand', require_work_email: 'Require a work email',
   blocked_email_domains: 'Blocked email domains', trial_days: 'Trial length', maintenance_mode: 'Maintenance mode',
-  maintenance_message: 'Maintenance message', staff_ip_allow: 'Staff IP allow-list', min_agent_version: 'Minimum desktop app version',
+  maintenance_message: 'Maintenance message', staff_ip_allow: 'Staff IP allow-list', min_agent_version: 'Minimum desktop app version', stable_agent_version: 'Stable desktop app version',
 };
 
 export async function GET(req: NextRequest) {
@@ -61,8 +61,7 @@ function validate(body: any): { patch: Patch } | { error: string } {
     patch.default_plan = v;
   }
   if (has('signup_enabled')) {
-    if (body.signup_enabled === true) return { error: 'Self-serve signup can be turned on once each company’s data is kept separate (step 7.1–7.2).' };
-    patch.signup_enabled = false;
+    patch.signup_enabled = body.signup_enabled === true;
   }
   for (const k of ['approve_new_workspaces', 'require_work_email', 'maintenance_mode']) {
     if (has(k)) {
@@ -99,6 +98,11 @@ function validate(body: any): { patch: Patch } | { error: string } {
     if (v && !/^\d+\.\d+\.\d+$/.test(v)) return { error: 'Use a version like 1.2.0' };
     patch.min_agent_version = v || null;
   }
+  if (has('stable_agent_version')) {
+    const v = String(body.stable_agent_version || '').trim().replace(/^v/i, '');
+    if (v && !/^\d+\.\d+\.\d+$/.test(v)) return { error: 'Use a version like 2.1.0' };
+    patch.stable_agent_version = v || null;
+  }
   return { patch };
 }
 
@@ -133,8 +137,14 @@ export async function PATCH(req: NextRequest) {
     return `${k} = $${vals.length}${k === 'staff_ip_allow' ? '::cidr[]' : ''}`;
   });
   vals.push(staff.id);
-  await pq(`UPDATE platform_settings SET ${sets.join(', ')}, updated_at = now(), updated_by = $${vals.length} WHERE id = 1`, vals);
+  try {
+    await pq(`UPDATE platform_settings SET ${sets.join(', ')}, updated_at = now(), updated_by = $${vals.length} WHERE id = 1`, vals);
+  } catch (e: any) {
+    if (String(e?.code) === '42703') return pErr('Apply migrations/20261225_agent_update_rings.sql first', 503);
+    throw e;
+  }
   const [after] = await pq<any>(SELECT);
+  clearPlatformRuntimeCache();
   for (const k of keys) {
     if (show(before?.[k]) === show(after?.[k])) continue;
     await platformAudit(req, {

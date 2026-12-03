@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server';
-import { sql } from '@/lib/db';
+import { featureOffResponse } from '@/lib/entitlements';
+import { sql, wsId } from '@/lib/db';
 import { checkRuntimeSchema } from '@/lib/schema';
 import { requireAuth, err, ok } from '@/lib/api';
 import { canAccessEmployeeLive, ensureLiveKitRoom, getLiveKitRoomName } from '@/lib/livekit';
@@ -25,6 +26,7 @@ async function getActiveAttendance(employeeId: string) {
     FROM attendance a
     JOIN public.profiles p ON p.id = a.employee_id
     WHERE a.employee_id = ${employeeId}
+      AND a.workspace_id = ${wsId()}
       AND COALESCE(p.account_status, 'active') <> 'terminated'
       AND a.check_out IS NULL
     ORDER BY a.check_in DESC
@@ -37,6 +39,8 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
   const user = await requireAuth(req);
   if ('status' in user) return user;
   if (!canAccessLiveMonitor(normalizeRole(user.role))) return err('Forbidden', 403);
+  const liveOff = await featureOffResponse('liveView');
+  if (liveOff) return liveOff;
 
   const { employeeId } = await req.json();
   if (!employeeId) return err('employeeId is required', 400);
@@ -52,6 +56,7 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
     FROM live_view_requests
     WHERE employee_id = ${attendance.employee_id}
       AND attendance_id = ${attendance.id}
+      AND workspace_id = ${wsId()}
       AND status IN ('pending', 'active')
       AND expires_at > NOW()
       AND stopped_at IS NULL
@@ -70,11 +75,12 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
           requested_at = NOW(),
           expires_at = NOW() + (${REQUEST_TTL_SECONDS} || ' seconds')::interval,
           updated_at = NOW()
-      WHERE id = ${requestId}
+      WHERE id = ${requestId} AND workspace_id = ${wsId()}
     `;
   } else {
     await sql`
       INSERT INTO live_view_requests (
+        workspace_id,
         id,
         employee_id,
         attendance_id,
@@ -83,6 +89,7 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
         expires_at
       )
       VALUES (
+        ${wsId()},
         ${requestId},
         ${attendance.employee_id},
         ${attendance.id},
@@ -120,7 +127,7 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
     const [request] = await sql`
       SELECT id, employee_id, attendance_id, status, requested_at, accepted_at, last_viewer_at, expires_at, stopped_at
       FROM live_view_requests
-      WHERE id = ${requestId}
+      WHERE id = ${requestId} AND workspace_id = ${wsId()}
         AND requested_by = ${user.sub}
       LIMIT 1
     `;
@@ -131,7 +138,7 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
   const [attendance] = await sql`
     SELECT id, employee_id
     FROM attendance
-    WHERE employee_id = ${user.sub}
+    WHERE employee_id = ${user.sub} AND workspace_id = ${wsId()}
       AND check_out IS NULL
     ORDER BY check_in DESC
     LIMIT 1
@@ -142,7 +149,7 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
   const [request] = await sql`
     SELECT id, employee_id, attendance_id, status, requested_at, accepted_at, last_viewer_at, expires_at
     FROM live_view_requests
-    WHERE employee_id = ${user.sub}
+    WHERE employee_id = ${user.sub} AND workspace_id = ${wsId()}
       AND attendance_id = ${attendance.id}
       AND status IN ('pending', 'active')
       AND stopped_at IS NULL
@@ -173,7 +180,7 @@ export const PATCH = tenantRoute(async function PATCH(req: NextRequest) {
       SET status = 'active',
           accepted_at = COALESCE(accepted_at, NOW()),
           updated_at = NOW()
-      WHERE id = ${requestId}
+      WHERE id = ${requestId} AND workspace_id = ${wsId()}
         AND employee_id = ${user.sub}
         AND status IN ('pending', 'active')
         AND stopped_at IS NULL
@@ -190,7 +197,7 @@ export const PATCH = tenantRoute(async function PATCH(req: NextRequest) {
       SET last_viewer_at = NOW(),
           expires_at = GREATEST(expires_at, NOW() + (${REQUEST_TTL_SECONDS} || ' seconds')::interval),
           updated_at = NOW()
-      WHERE id = ${requestId}
+      WHERE id = ${requestId} AND workspace_id = ${wsId()}
         AND requested_by = ${user.sub}
         AND status IN ('pending', 'active')
         AND stopped_at IS NULL
@@ -207,7 +214,7 @@ export const PATCH = tenantRoute(async function PATCH(req: NextRequest) {
       SET status = 'stopped',
           stopped_at = NOW(),
           updated_at = NOW()
-      WHERE id = ${requestId}
+      WHERE id = ${requestId} AND workspace_id = ${wsId()}
         AND stopped_at IS NULL
         AND (
           requested_by = ${user.sub}

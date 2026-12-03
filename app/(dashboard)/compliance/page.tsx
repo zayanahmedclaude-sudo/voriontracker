@@ -278,7 +278,17 @@ export default function CompliancePage() {
         { label: 'Consent on current notice', value: `${s.consented}/${s.active}`, delta: data.migrated ? `version ${data.notice.label}` : 'after the migration' },
         { label: 'Open data requests', value: s.openRequests, delta: s.overdueRequests ? `${s.overdueRequests} overdue` : 'none overdue', deltaColor: s.overdueRequests ? 'var(--red)' : undefined },
         { label: 'People on legal hold', value: s.held },
-        { label: 'Last clean-up', value: lastClean ? td.date(lastClean.ran_at, td.zone, { short: true }) : 'Never', delta: lastClean ? cleanupText(lastClean.details) : 'Runs nightly once set up' },
+        // Two jobs clean up: the nightly retention run (activity, recordings) and the
+        // screenshot clean-up. Show whichever ran last, so the card never says
+        // "Never" while the screenshot one is running.
+        (() => {
+          const shotAt = data.lastScreenshotRun ? new Date(data.lastScreenshotRun).getTime() : 0;
+          const runAt = lastClean ? new Date(lastClean.ran_at).getTime() : 0;
+          if (!shotAt && !runAt) return { label: 'Last clean-up', value: 'Never', delta: 'Runs nightly once set up' };
+          return runAt >= shotAt
+            ? { label: 'Last clean-up', value: td.date(lastClean!.ran_at, td.zone, { short: true }), delta: cleanupText(lastClean!.details) }
+            : { label: 'Last clean-up', value: td.date(data.lastScreenshotRun!, td.zone, { short: true }), delta: 'Old screenshots removed' };
+        })(),
       ]} />
       <div className="grid">
         <section className="card">

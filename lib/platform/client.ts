@@ -34,3 +34,9 @@ export type StaffMe = {
 
 export const fmtWhen = (v?: string | null) =>
   v ? new Date(v).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
+
+/** Opens the customer's workspace in a new tab as "Shiftora support". The session travels in the URL fragment, which is never sent to a server. */
+export function openSupportTab(session: { token: string; user: unknown; expiresAt: string | null }) {
+  const payload = btoa(unescape(encodeURIComponent(JSON.stringify(session)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  window.open(`/support-session#s=${payload}`, '_blank', 'noopener');
+}

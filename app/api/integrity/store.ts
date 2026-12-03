@@ -3,8 +3,8 @@
 // while migrations/20261212_insights.sql isn't applied.
 
 import type { PoolClient } from 'pg';
-import { queryRows, withTransaction } from '@/lib/db';
-import { DEFAULT_WORKSPACE_ID } from '@/lib/workforce-jobs';
+import { queryRows, withTransaction, wsId } from '@/lib/db';
+
 import { emitWorkspaceEvent } from '@/lib/webhooks';
 import {
   DEFAULT_SETTINGS, MAX_GAP_MS, buildEvidence, runConfidence, runQualifies, runSignals, scoreWindow, storedWindow,
@@ -13,7 +13,7 @@ import {
 
 export const INTEGRITY_MIGRATION = 'migrations/20261212_insights.sql';
 
-export async function loadIntegritySettings(workspaceId = DEFAULT_WORKSPACE_ID): Promise<IntegritySettings> {
+export async function loadIntegritySettings(workspaceId = wsId()): Promise<IntegritySettings> {
   const [row] = await queryRows(
     `SELECT integrity_threshold, integrity_ignore_calls, jiggler_processes FROM insights_settings WHERE workspace_id = $1`,
     [workspaceId],
@@ -33,7 +33,7 @@ const iso = (t: number) => new Date(t).toISOString();
  * of suspicious windows into integrity flags (or extend the person's open
  * flag). Windows already stored are skipped (ON CONFLICT DO NOTHING).
  */
-export async function ingestInputWindows(employeeId: string, windows: InputWindow[], settings: IntegritySettings, workspaceId = DEFAULT_WORKSPACE_ID) {
+export async function ingestInputWindows(employeeId: string, windows: InputWindow[], settings: IntegritySettings, workspaceId = wsId()) {
   if (!windows.length) return { stored: 0, flagged: 0, extended: 0 };
   const newFlags: Array<{ id: string; startedAt: string; endedAt: string; confidence: number; signals: string[]; summary: string }> = [];
   const result = await withTransaction(async (db) => {

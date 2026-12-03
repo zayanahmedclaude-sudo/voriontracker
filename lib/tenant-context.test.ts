@@ -201,3 +201,23 @@ test('response cache: same key, two workspaces, never shared; bump only clears t
   assert.equal(await asWs(WS_A, () => cached('t7cache:list:manage', 60, load('A-3'))), 'A-list'); // untouched
   assert.equal(await asWs(WS_B, () => cached('t7cache:list:manage', 60, load('B-2'))), 'B-2');    // reloaded
 });
+
+test('7.4: a claimed workspace header only passes when it matches the server-derived workspace', async () => {
+  const { claimedWorkspaceMismatch } = await import('./platform-runtime');
+  assert.equal(claimedWorkspaceMismatch(null, WS_A), false);             // old agents send nothing
+  assert.equal(claimedWorkspaceMismatch('', WS_A), false);
+  assert.equal(claimedWorkspaceMismatch(WS_A, WS_A), false);
+  assert.equal(claimedWorkspaceMismatch(WS_A.toUpperCase(), WS_A), false);
+  assert.equal(claimedWorkspaceMismatch(WS_B, WS_A), true);              // company-B account on a company-A computer
+});
+
+test('7.4: minimum agent version = platform setting, else env, else built-in floor', async () => {
+  const { getMinimumSupportedAgentVersion } = await import('./agent-version');
+  const prev = process.env.MIN_SUPPORTED_AGENT_VERSION;
+  delete process.env.MIN_SUPPORTED_AGENT_VERSION;
+  // No DATABASE_URL in this test: the platform value stays unset (defaults).
+  assert.equal(getMinimumSupportedAgentVersion(), '1.1.6');
+  process.env.MIN_SUPPORTED_AGENT_VERSION = 'v2.0.1';
+  assert.equal(getMinimumSupportedAgentVersion(), '2.0.1');
+  if (prev === undefined) delete process.env.MIN_SUPPORTED_AGENT_VERSION; else process.env.MIN_SUPPORTED_AGENT_VERSION = prev;
+});

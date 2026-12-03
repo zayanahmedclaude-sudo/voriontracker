@@ -1,6 +1,6 @@
 // app/api/sessions/route.ts
 import { NextRequest } from 'next/server';
-import { sql } from '@/lib/db';
+import { sql, wsId } from '@/lib/db';
 import { requireAuth, ok, err } from '@/lib/api';
 import { emitSocketEvent } from '@/lib/socket';
 import { sendAttendanceWebhook } from '@/lib/erp-webhooks';
@@ -28,6 +28,7 @@ function employeeStatusPayload(user: any, status: string, appName?: string | nul
 export const POST = tenantRoute(async function POST(req: NextRequest) {
   const user = await requireAuth(req);
   if ('status' in user) return user;
+  const ws = wsId();
 
   const { action, sessionId, appName, location } = await req.json();
   // NOTE: "sessionId" here is actually the attendance.id, kept as the same
@@ -56,7 +57,7 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
              FROM breaks b WHERE b.attendance_id = a.id AND b.end_time IS NOT NULL) AS break_ms,
           (SELECT MAX(b.start_time) FROM breaks b WHERE b.attendance_id = a.id AND b.end_time IS NULL) AS break_started_at
         FROM attendance a
-        WHERE a.employee_id = ${user.sub} AND a.check_out IS NULL
+        WHERE a.workspace_id = ${ws} AND a.employee_id = ${user.sub} AND a.check_out IS NULL
         ORDER BY a.check_in DESC
         LIMIT 1
       `;
@@ -95,8 +96,9 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
             ), a.check_in)
           ) AS session_last_activity
         FROM attendance a
-        LEFT JOIN employee_status es ON es.employee_id = a.employee_id
-        WHERE a.employee_id = ${user.sub}
+        LEFT JOIN employee_status es ON es.employee_id = a.employee_id AND es.workspace_id = a.workspace_id
+        WHERE a.workspace_id = ${ws}
+          AND a.employee_id = ${user.sub}
           AND a.check_out IS NULL
         ORDER BY a.check_in DESC
       `;
@@ -118,14 +120,14 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
                 0,
                 CEIL(EXTRACT(EPOCH FROM (${effectiveEnd}::timestamptz - start_time)) / 60)::int
               )
-          WHERE attendance_id = ${row.id}
+          WHERE workspace_id = ${ws} AND attendance_id = ${row.id}
             AND end_time IS NULL
         `;
 
         const breakResult = await sql`
           SELECT COALESCE(SUM(duration_minutes), 0) AS break_minutes
           FROM breaks
-          WHERE attendance_id = ${row.id}
+          WHERE workspace_id = ${ws} AND attendance_id = ${row.id}
         `;
         const breakMinutes = Number(breakResult?.[0]?.break_minutes || 0);
 
@@ -138,19 +140,19 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
                 - ${breakMinutes}
               ),
               status = 'checked_out'
-          WHERE id = ${row.id}
+          WHERE id = ${row.id} AND workspace_id = ${ws}
         `;
       }
 
       const [attendance] = await sql`
-        INSERT INTO attendance(employee_id, check_in, status, created_at)
-        VALUES(${user.sub}, NOW(), 'working', NOW())
+        INSERT INTO attendance(employee_id, check_in, status, created_at, workspace_id)
+        VALUES(${user.sub}, NOW(), 'working', NOW(), ${ws})
         RETURNING id, check_in
       `;
 
       await sql`
-        INSERT INTO employee_status(employee_id, current_status, current_app, last_activity, updated_at)
-        VALUES(${user.sub}, 'working', ${appName ?? null}, NOW(), NOW())
+        INSERT INTO employee_status(employee_id, current_status, current_app, last_activity, updated_at, workspace_id)
+        VALUES(${user.sub}, 'working', ${appName ?? null}, NOW(), NOW(), ${ws})
         ON CONFLICT (employee_id) DO UPDATE
         SET current_status = 'working', current_app = ${appName ?? null}, last_activity = NOW(), updated_at = NOW()
       `;
@@ -172,7 +174,8 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
     if (action === 'start_break') {
       const [attendance] = await sql`
         SELECT id FROM attendance
-        WHERE employee_id = ${user.sub}
+        WHERE workspace_id = ${ws}
+          AND employee_id = ${user.sub}
           AND check_out IS NULL
         ORDER BY check_in DESC
         LIMIT 1
@@ -182,14 +185,14 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
 
       // Retried request (reply lost): reuse the open break instead of adding one.
       const [openBreak] = await sql`
-        SELECT id FROM breaks WHERE attendance_id = ${attendance.id} AND end_time IS NULL
+        SELECT id FROM breaks WHERE workspace_id = ${ws} AND attendance_id = ${attendance.id} AND end_time IS NULL
         ORDER BY start_time DESC LIMIT 1
       `;
       if (openBreak) return ok({ breakId: openBreak.id, alreadyOnBreak: true });
 
       const [brk] = await sql`
-        INSERT INTO breaks(attendance_id, start_time)
-        VALUES(${attendance.id}, NOW())
+        INSERT INTO breaks(attendance_id, start_time, workspace_id)
+        VALUES(${attendance.id}, NOW(), ${ws})
         RETURNING id
       `;
 
@@ -202,22 +205,23 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
             - COALESCE((
               SELECT SUM(duration_minutes)
               FROM breaks
-              WHERE attendance_id = ${attendance.id}
+              WHERE workspace_id = ${ws}
+                AND attendance_id = ${attendance.id}
                 AND end_time IS NOT NULL
             ), 0)
           )
-        WHERE id = ${attendance.id}
+        WHERE id = ${attendance.id} AND workspace_id = ${ws}
       `;
 
       await sql`
         UPDATE attendance
         SET status = 'on_break'
-        WHERE id = ${attendance.id}
+        WHERE id = ${attendance.id} AND workspace_id = ${ws}
       `;
 
       await sql`
-        INSERT INTO employee_status(employee_id, current_status, current_app, last_activity, updated_at)
-        VALUES(${user.sub}, 'on_break', ${appName ?? null}, NOW(), NOW())
+        INSERT INTO employee_status(employee_id, current_status, current_app, last_activity, updated_at, workspace_id)
+        VALUES(${user.sub}, 'on_break', ${appName ?? null}, NOW(), NOW(), ${ws})
         ON CONFLICT (employee_id) DO UPDATE
         SET current_status = 'on_break', current_app = ${appName ?? null}, last_activity = NOW(), updated_at = NOW()
       `;
@@ -231,8 +235,9 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
     if (action === 'end_break') {
       const [breakRecord] = await sql`
         SELECT b.id, b.attendance_id, b.start_time FROM breaks b
-        JOIN attendance a ON a.id = b.attendance_id
-        WHERE a.employee_id = ${user.sub}
+        JOIN attendance a ON a.id = b.attendance_id AND a.workspace_id = b.workspace_id
+        WHERE a.workspace_id = ${ws}
+          AND a.employee_id = ${user.sub}
           AND b.end_time IS NULL
         ORDER BY b.start_time DESC
         LIMIT 1
@@ -246,18 +251,18 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
         UPDATE breaks
         SET end_time = NOW(),
             duration_minutes = CEIL(EXTRACT(EPOCH FROM (NOW() - ${breakRecord.start_time})) / 60)::int
-        WHERE id = ${breakRecord.id}
+        WHERE id = ${breakRecord.id} AND workspace_id = ${ws}
       `;
 
       await sql`
         UPDATE attendance
         SET status = 'working'
-        WHERE id = ${breakRecord.attendance_id}
+        WHERE id = ${breakRecord.attendance_id} AND workspace_id = ${ws}
       `;
 
       await sql`
-        INSERT INTO employee_status(employee_id, current_status, current_app, last_activity, updated_at)
-        VALUES(${user.sub}, 'working', ${appName ?? null}, NOW(), NOW())
+        INSERT INTO employee_status(employee_id, current_status, current_app, last_activity, updated_at, workspace_id)
+        VALUES(${user.sub}, 'working', ${appName ?? null}, NOW(), NOW(), ${ws})
         ON CONFLICT (employee_id) DO UPDATE
         SET current_status = 'working', current_app = ${appName ?? null}, last_activity = NOW(), updated_at = NOW()
       `;
@@ -291,7 +296,7 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
       if (sessionId) {
         [attendance] = await sql`
           SELECT id, check_in FROM attendance
-          WHERE id = ${sessionId} AND employee_id = ${user.sub}
+          WHERE id = ${sessionId} AND employee_id = ${user.sub} AND workspace_id = ${ws}
           LIMIT 1
         `;
       }
@@ -299,7 +304,7 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
       if (!attendance) {
         [attendance] = await sql`
           SELECT id, check_in FROM attendance
-          WHERE employee_id = ${user.sub} AND check_out IS NULL
+          WHERE workspace_id = ${ws} AND employee_id = ${user.sub} AND check_out IS NULL
           ORDER BY check_in DESC
           LIMIT 1
         `;
@@ -308,7 +313,7 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
       if (!attendance) {
         [attendance] = await sql`
           SELECT id, check_in FROM attendance
-          WHERE employee_id = ${user.sub} AND check_out IS NULL
+          WHERE workspace_id = ${ws} AND employee_id = ${user.sub} AND check_out IS NULL
           ORDER BY check_in DESC
           LIMIT 1
         `;
@@ -321,7 +326,7 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
         SET
           end_time = NOW(),
           duration_minutes = GREATEST(0, CEIL(EXTRACT(EPOCH FROM (NOW() - start_time)) / 60)::int)
-        WHERE attendance_id = ${attendance.id}
+        WHERE workspace_id = ${ws} AND attendance_id = ${attendance.id}
           AND end_time IS NULL
       `;
 
@@ -329,7 +334,7 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
         WITH break_summary AS (
           SELECT COALESCE(SUM(duration_minutes), 0) AS break_minutes
           FROM breaks
-          WHERE attendance_id = ${attendance.id}
+          WHERE workspace_id = ${ws} AND attendance_id = ${attendance.id}
         )
         SELECT
           GREATEST(
@@ -344,12 +349,12 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
       await sql`
         UPDATE attendance
         SET check_out = NOW(), total_minutes = ${minutes}, status = 'checked_out'
-        WHERE id = ${attendance.id}
+        WHERE id = ${attendance.id} AND workspace_id = ${ws}
       `;
 
       await sql`
-        INSERT INTO employee_status(employee_id, current_status, current_app, last_activity, updated_at)
-        VALUES(${user.sub}, 'checked_out', NULL, NOW(), NOW())
+        INSERT INTO employee_status(employee_id, current_status, current_app, last_activity, updated_at, workspace_id)
+        VALUES(${user.sub}, 'checked_out', NULL, NOW(), NOW(), ${ws})
         ON CONFLICT (employee_id) DO UPDATE
         SET current_status = 'checked_out', current_app = NULL, last_activity = NOW(), updated_at = NOW()
       `;
@@ -364,8 +369,8 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
       // No activity_events table exists; just bump employee_status's
       // last_activity / current_app so heartbeats still register.
       await sql`
-        INSERT INTO employee_status(employee_id, current_status, current_app, last_activity, updated_at)
-        VALUES(${user.sub}, 'working', ${appName ?? null}, NOW(), NOW())
+        INSERT INTO employee_status(employee_id, current_status, current_app, last_activity, updated_at, workspace_id)
+        VALUES(${user.sub}, 'working', ${appName ?? null}, NOW(), NOW(), ${ws})
         ON CONFLICT (employee_id) DO UPDATE
         SET current_app = ${appName ?? null}, last_activity = NOW(), updated_at = NOW()
       `;
@@ -375,8 +380,8 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
 
     if (action === 'logout') {
       await sql`
-        INSERT INTO employee_status(employee_id, current_status, current_app, last_activity, updated_at)
-        VALUES(${user.sub}, 'offline', NULL, NOW(), NOW())
+        INSERT INTO employee_status(employee_id, current_status, current_app, last_activity, updated_at, workspace_id)
+        VALUES(${user.sub}, 'offline', NULL, NOW(), NOW(), ${ws})
         ON CONFLICT (employee_id) DO UPDATE
         SET current_status = 'offline', current_app = NULL, last_activity = NOW(), updated_at = NOW()
       `;
@@ -413,8 +418,9 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
       rows = await sql`
         SELECT a.*, p.full_name AS user_name
         FROM attendance a
-        JOIN public.profiles p ON p.id = a.employee_id
-        WHERE a.employee_id = ${sub}
+        JOIN public.profiles p ON p.id = a.employee_id AND p.workspace_id = a.workspace_id
+        WHERE a.workspace_id = ${wsId()}
+          AND a.employee_id = ${sub}
           AND a.check_in < ${timelineRange.endIso}
           AND COALESCE(a.check_out, NOW()) > ${timelineRange.startIso}
         ORDER BY a.check_in DESC
@@ -424,8 +430,9 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
       rows = await sql`
         SELECT a.*, p.full_name AS user_name
         FROM attendance a
-        JOIN public.profiles p ON p.id = a.employee_id
-        WHERE a.check_in < ${timelineRange.endIso}
+        JOIN public.profiles p ON p.id = a.employee_id AND p.workspace_id = a.workspace_id
+        WHERE a.workspace_id = ${wsId()}
+          AND a.check_in < ${timelineRange.endIso}
           AND COALESCE(a.check_out, NOW()) > ${timelineRange.startIso}
         ORDER BY a.check_in DESC
         LIMIT ${limit}

@@ -1,6 +1,6 @@
 // app/api/recordings/route.ts
 import { NextRequest } from 'next/server';
-import { sql } from '@/lib/db';
+import { sql, wsId } from '@/lib/db';
 import { requireAuth, ok, err } from '@/lib/api';
 import { canMonitorAll, normalizeRole } from '@/lib/roles';
 import { tenantRoute } from '@/lib/tenant-context';
@@ -26,26 +26,27 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
     rows = await sql`
       SELECT r.*, p.full_name AS user_name
       FROM recordings r
-      JOIN public.profiles p ON p.id = r.user_id
-      WHERE r.user_id = ${user.sub}
-      ORDER BY r.captured_at DESC
+      JOIN public.profiles p ON p.id = r.employee_id
+      WHERE r.employee_id = ${user.sub} AND r.workspace_id = ${wsId()}
+      ORDER BY r.created_at DESC
         LIMIT ${limit}
       `;
   } else if (canMonitorAll(role) && filterUserId) {
     rows = await sql`
       SELECT r.*, p.full_name AS user_name
       FROM recordings r
-      JOIN public.profiles p ON p.id = r.user_id
-      WHERE r.user_id = ${filterUserId}
-      ORDER BY r.captured_at DESC
+      JOIN public.profiles p ON p.id = r.employee_id
+      WHERE r.employee_id = ${filterUserId} AND r.workspace_id = ${wsId()}
+      ORDER BY r.created_at DESC
       LIMIT ${limit}
     `;
   } else if (canMonitorAll(role)) {
     rows = await sql`
       SELECT r.*, p.full_name AS user_name
       FROM recordings r
-      JOIN public.profiles p ON p.id = r.user_id
-      ORDER BY r.captured_at DESC
+      JOIN public.profiles p ON p.id = r.employee_id
+      WHERE r.workspace_id = ${wsId()}
+      ORDER BY r.created_at DESC
       LIMIT ${limit}
     `;
   } else {

@@ -2,7 +2,7 @@
 
 import { NextRequest } from 'next/server';
 import { err, requireAuth } from '@/lib/api';
-import { queryRows } from '@/lib/db';
+import { queryRows, wsId } from '@/lib/db';
 import { emitSocketEvent } from '@/lib/socket';
 import { canDo } from '@/lib/workforce';
 import type { TokenPayload } from '@/lib/auth';
@@ -24,8 +24,8 @@ export async function messageEmployee(employeeId: string, from: TokenPayload, ti
   const metadata = { from_id: from.sub, from_name: from.name || null, ...extra };
   try {
     const [row] = await queryRows(
-      `INSERT INTO alerts (employee_id, alert_type, title, description, severity, status, metadata) VALUES ($1, 'message', $2, $3, 'low', 'open', $4) RETURNING id, created_at`,
-      [employeeId, title, description, metadata],
+      `INSERT INTO alerts (employee_id, alert_type, title, description, severity, status, metadata, workspace_id) VALUES ($1, 'message', $2, $3, 'low', 'open', $4, $5) RETURNING id, created_at`,
+      [employeeId, title, description, metadata, wsId()],
     );
     await emitSocketEvent('new-alert', {
       id: row.id, employee_id: employeeId, alert_type: 'message', title, description, severity: 'low', status: 'open', metadata,

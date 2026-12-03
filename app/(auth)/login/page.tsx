@@ -151,6 +151,7 @@ function LoginForm() {
             {sso.required && <span className="note">Your company signs in with single sign-on. Super Admins can still <button type="button" className="btn gh sm" style={{ height: 'auto', padding: 0, color: 'var(--lime)' }} onClick={() => setSso({ ...sso, required: false })}>use a password</button>.</span>}
           </>
         )}
+        <span className="note" style={{ textAlign: 'center' }}>New to Shiftora? <Link href="/signup" style={{ color: 'var(--lime)' }}>Start a free trial</Link></span>
       </form>
     </AuthShell>
   );

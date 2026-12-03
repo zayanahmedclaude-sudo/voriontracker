@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server';
+import { getEntitlements } from '@/lib/entitlements';
 import { requireAuth, ok, err } from '@/lib/api';
-import { sql } from '@/lib/db';
+import { sql, wsId } from '@/lib/db';
 import { ensureMonitoringSchema } from '@/lib/schema';
 import { emitSocketEvent } from '@/lib/socket';
 import { agentOk } from '@/lib/agent-version';
@@ -24,9 +25,10 @@ function normalizeTimestamp(value: unknown) {
   return Number.isNaN(parsed.getTime()) ? new Date().toISOString() : parsed.toISOString();
 }
 
-function buildConnectionAlert(event: IncomingEvent, input: { employeeId: string; hostname: string | null; employeeName: string | null; deviceId: string }) {
+function buildConnectionAlert(event: IncomingEvent, input: { employeeId: string; hostname: string | null; employeeName: string | null; deviceId: string; usbMonitoring: boolean }) {
   const eventType = String(event?.eventType || '').trim().toLowerCase();
   if (!['usb_connected', 'network_drive_connected'].includes(eventType)) return null;
+  if (eventType === 'usb_connected' && !input.usbMonitoring) return null; // plan doesn't include USB monitoring
 
   const details = event?.details && typeof event.details === 'object' ? event.details : {};
   const rootPath = String(details.rootPath || '').trim();
@@ -72,15 +74,15 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
   const employeeRows = await sql`
     SELECT full_name
     FROM public.profiles
-    WHERE id = ${user.sub}
+    WHERE id = ${user.sub} AND workspace_id = ${wsId()}
     LIMIT 1
   `;
   const employeeName = employeeRows?.[0]?.full_name ? String(employeeRows[0].full_name) : null;
 
   await sql`
-    INSERT INTO device_registrations (device_id, employee_id, hostname, app_version, is_company_device, last_seen_at, updated_at)
-    VALUES (${deviceId}, ${user.sub}, ${hostname}, ${appVersion}, TRUE, NOW(), NOW())
-    ON CONFLICT (device_id) DO UPDATE SET
+    INSERT INTO device_registrations (workspace_id, device_id, employee_id, hostname, app_version, is_company_device, last_seen_at, updated_at)
+    VALUES (${wsId()}, ${deviceId}, ${user.sub}, ${hostname}, ${appVersion}, TRUE, NOW(), NOW())
+    ON CONFLICT (workspace_id, device_id) DO UPDATE SET
       employee_id = EXCLUDED.employee_id,
       hostname = COALESCE(EXCLUDED.hostname, device_registrations.hostname),
       app_version = COALESCE(EXCLUDED.app_version, device_registrations.app_version),
@@ -89,15 +91,17 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
       updated_at = NOW()
   `;
 
+  const usbMonitoring = (await getEntitlements()).usb;
   for (const raw of events) {
     const eventType = String(raw?.eventType || '').trim();
     if (!eventType) continue;
     const occurredAt = normalizeTimestamp(raw?.occurredAt);
     await sql`
       INSERT INTO device_events (
-        employee_id, device_id, hostname, event_type, category, severity, occurred_at, details
+        workspace_id, employee_id, device_id, hostname, event_type, category, severity, occurred_at, details
       )
       VALUES (
+        ${wsId()},
         ${user.sub},
         ${deviceId},
         ${hostname},
@@ -110,6 +114,7 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
     `;
 
     const alert = buildConnectionAlert(raw, {
+      usbMonitoring,
       employeeId: user.sub,
       hostname,
       employeeName,
@@ -119,9 +124,10 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
 
     const insertedAlerts = await sql`
       INSERT INTO device_alerts (
-        employee_id, device_id, hostname, alert_type, severity, title, description, metadata, detected_at
+        workspace_id, employee_id, device_id, hostname, alert_type, severity, title, description, metadata, detected_at
       )
       SELECT
+        ${wsId()},
         ${user.sub},
         ${deviceId},
         ${hostname},
@@ -135,6 +141,7 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
         SELECT 1
         FROM device_alerts da
         WHERE da.employee_id = ${user.sub}
+          AND da.workspace_id = ${wsId()}
           AND da.device_id = ${deviceId}
           AND da.alert_type = ${alert.alertType}
           AND da.resolved_at IS NULL
@@ -146,8 +153,9 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
     if (!insertedAlerts?.length) continue;
 
     await sql`
-      INSERT INTO security_events (employee_id, computer_name, type, target, action, details)
+      INSERT INTO security_events (workspace_id, employee_id, computer_name, type, target, action, details)
       VALUES (
+        ${wsId()},
         ${user.sub},
         ${hostname},
         ${alert.securityEventType},

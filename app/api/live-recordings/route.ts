@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server';
-import { sql } from '@/lib/db';
+import { sql, wsId } from '@/lib/db';
 import { requireAuth, ok, err } from '@/lib/api';
 import { AGENT_TRACKED_ROLES, canAccessLiveMonitor, normalizeRole } from '@/lib/roles';
 import { isR2Url } from '@/lib/r2';
@@ -11,6 +11,7 @@ async function canManageLiveRecording(user: any, employeeId: string) {
     SELECT 1
     FROM public.profiles employee
     WHERE employee.id = ${employeeId}
+      AND employee.workspace_id = ${wsId()}
       AND employee.role = ANY(${AGENT_TRACKED_ROLES})
     LIMIT 1
   `;

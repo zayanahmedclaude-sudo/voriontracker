@@ -1,9 +1,9 @@
 import { NextRequest } from 'next/server';
 import { err, ok, requireAuth } from '@/lib/api';
-import { queryRows } from '@/lib/db';
+import { queryRows, wsId } from '@/lib/db';
 import { isMissingSchema } from '@/lib/access';
 import { canDo } from '@/lib/workforce';
-import { DEFAULT_WORKSPACE_ID } from '@/lib/workforce-jobs';
+
 import {
   WEBHOOKS_MIGRATION_NEEDED, WEBHOOK_EVENTS, WEBHOOK_EVENT_LABELS, newWebhookSecret, secretHint, secretsEncrypted, storeSecret,
   validateDeliveryUrl, type WebhookEvent,
@@ -18,8 +18,6 @@ export const dynamic = 'force-dynamic';
 //   PATCH { id, url?, description?, events?, active?, rotateSecret? }   rotateSecret → { secret } shown once
 //   DELETE ?id=
 // Needs Developers r / c / u / d. URLs must be https and public (checked again on every send).
-
-const WORKSPACE = DEFAULT_WORKSPACE_ID; // Phase 7.1: the signed-in person's workspace
 
 function cleanEvents(v: unknown): WebhookEvent[] | null {
   if (!Array.isArray(v)) return null;
@@ -57,7 +55,7 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
          ) cnt ON true
         WHERE w.workspace_id = $1
         ORDER BY w.created_at DESC`,
-      [WORKSPACE],
+      [wsId()],
     );
     return ok({
       migrated: true, ...meta,
@@ -86,12 +84,12 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
   try { url = await validateDeliveryUrl(String(body?.url ?? '')); } catch (e) { return err((e as Error).message, 400); }
   const secret = newWebhookSecret();
   try {
-    const [count] = await queryRows(`SELECT count(*)::int AS n FROM webhooks WHERE workspace_id = $1`, [WORKSPACE]);
+    const [count] = await queryRows(`SELECT count(*)::int AS n FROM webhooks WHERE workspace_id = $1`, [wsId()]);
     if ((count?.n || 0) >= 20) return err('A workspace can have up to 20 webhooks', 409);
     const [row] = await queryRows(
       `INSERT INTO webhooks (workspace_id, url, description, secret, events, created_by)
        VALUES ($1, $2, $3, $4, $5::text[], $6) RETURNING id::text`,
-      [WORKSPACE, url, text(body?.description, 200), storeSecret(secret), events, user.sub],
+      [wsId(), url, text(body?.description, 200), storeSecret(secret), events, user.sub],
     );
     return ok({ id: row.id, url, secret }, 201);
   } catch (e) {
@@ -107,7 +105,7 @@ export const PATCH = tenantRoute(async function PATCH(req: NextRequest) {
   if (!(await canDo(user.sub, user.role, 'developers', 'u'))) return err('Your role can’t change webhooks', 403);
   const body = await req.json().catch(() => ({}));
   const sets: string[] = [];
-  const vals: unknown[] = [String(body?.id ?? ''), WORKSPACE];
+  const vals: unknown[] = [String(body?.id ?? ''), wsId()];
   const set = (col: string, v: unknown, cast = '') => { vals.push(v); sets.push(`${col} = $${vals.length}${cast}`); };
   if (body?.url !== undefined) {
     try { set('url', await validateDeliveryUrl(String(body.url))); } catch (e) { return err((e as Error).message, 400); }
@@ -144,7 +142,7 @@ export const DELETE = tenantRoute(async function DELETE(req: NextRequest) {
   if (!id) return err('Which webhook?', 400);
   try {
     // Deliveries go with it (ON DELETE CASCADE).
-    const rows = await queryRows(`DELETE FROM webhooks WHERE id::text = $1 AND workspace_id = $2 RETURNING id`, [id, WORKSPACE]);
+    const rows = await queryRows(`DELETE FROM webhooks WHERE id::text = $1 AND workspace_id = $2 RETURNING id`, [id, wsId()]);
     if (!rows.length) return err('Webhook not found', 404);
     return ok({ ok: true });
   } catch (e) {

@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server';
 import { err, ok, requireAuth } from '@/lib/api';
-import { queryRows } from '@/lib/db';
+import { queryRows, wsId } from '@/lib/db';
 import { getAccess, isMissingSchema } from '@/lib/access';
 import { normalizeRole } from '@/lib/roles';
 import { deleteScreenshotById } from '@/lib/screenshot-delete';
@@ -61,14 +61,16 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
               sp.full_name AS swap_with_name, cp.full_name AS created_by_name,
               s.active_app AS screenshot_app, COALESCE(s.thumbnail_url, s.file_url) AS screenshot_thumb
        FROM employee_requests r
-       JOIN public.profiles p ON p.id = r.employee_id
-       LEFT JOIN public.profiles dp ON dp.id = r.decided_by
-       LEFT JOIN public.profiles sp ON sp.id = r.swap_with
-       LEFT JOIN public.profiles cp ON cp.id = r.created_by
-       LEFT JOIN screenshots s ON s.id = r.screenshot_id
-       WHERE ${all ? `r.created_at > NOW() - INTERVAL '90 days'` : `r.status = 'pending'`}
+       JOIN public.profiles p ON p.id = r.employee_id AND p.workspace_id = r.workspace_id
+       LEFT JOIN public.profiles dp ON dp.id = r.decided_by AND dp.workspace_id = r.workspace_id
+       LEFT JOIN public.profiles sp ON sp.id = r.swap_with AND sp.workspace_id = r.workspace_id
+       LEFT JOIN public.profiles cp ON cp.id = r.created_by AND cp.workspace_id = r.workspace_id
+       LEFT JOIN screenshots s ON s.id = r.screenshot_id -- keyed via the request; screenshots.workspace_id arrives with 20261219
+       WHERE r.workspace_id = $1
+         AND ${all ? `r.created_at > NOW() - INTERVAL '90 days'` : `r.status = 'pending'`}
          AND r.kind NOT IN ('data_export', 'data_erasure') -- handled in Privacy & compliance
        ORDER BY r.created_at DESC LIMIT 300`,
+      [wsId()],
     );
     const canDeleteShots = normalizeRole(user.role) === 'superadmin' || (access.permissions.shots || '').includes('d');
     const canSeeShots = normalizeRole(user.role) === 'superadmin' || (access.permissions.shots || '').includes('r');
@@ -96,7 +98,7 @@ export const PATCH = tenantRoute(async function PATCH(req: NextRequest) {
   if (status !== 'approved' && status !== 'denied') return err('Choose approve or deny', 400);
   const note = String(body?.note ?? '').trim().slice(0, 500) || null;
   try {
-    const [r] = await queryRows(`SELECT *, work_date::text AS work_date FROM employee_requests WHERE id::text = $1`, [String(body?.id ?? '')]);
+    const [r] = await queryRows(`SELECT *, work_date::text AS work_date FROM employee_requests WHERE id::text = $1 AND workspace_id = $2`, [String(body?.id ?? ''), wsId()]);
     if (!r) return err('Request not found', 404);
     if (r.kind === 'data_export' || r.kind === 'data_erasure') return err('Data requests are answered in Privacy & compliance', 409);
     if (r.status !== 'pending') return err('Someone already decided this request', 409);
@@ -121,8 +123,8 @@ export const PATCH = tenantRoute(async function PATCH(req: NextRequest) {
     const claimed = await queryRows(
       `UPDATE employee_requests SET status = $2, decided_by = $3, decided_at = NOW(), decision_note = $4,
               adjust_minutes = COALESCE($5, adjust_minutes), history = history || $6::jsonb
-        WHERE id = $1 AND status = 'pending' RETURNING id`,
-      [r.id, status, user.sub, note, adjust, historyEntry(`${status === 'approved' ? 'Approved' : 'Not approved'} by ${user.name || 'a manager'}${adjust != null ? ` (${adjust >= 0 ? '+' : ''}${adjust} min)` : ''}`)],
+        WHERE id = $1 AND workspace_id = $7 AND status = 'pending' RETURNING id`,
+      [r.id, status, user.sub, note, adjust, historyEntry(`${status === 'approved' ? 'Approved' : 'Not approved'} by ${user.name || 'a manager'}${adjust != null ? ` (${adjust >= 0 ? '+' : ''}${adjust} min)` : ''}`), wsId()],
     );
     if (!claimed.length) return err('Someone already decided this request', 409);
 
@@ -130,7 +132,7 @@ export const PATCH = tenantRoute(async function PATCH(req: NextRequest) {
       try {
         await deleteScreenshotById(String(r.screenshot_id));
       } catch (e: any) {
-        await queryRows(`UPDATE employee_requests SET status = 'pending', decided_by = NULL, decided_at = NULL, decision_note = NULL WHERE id = $1`, [r.id]);
+        await queryRows(`UPDATE employee_requests SET status = 'pending', decided_by = NULL, decided_at = NULL, decision_note = NULL WHERE id = $1 AND workspace_id = $2`, [r.id, wsId()]);
         console.error('Deleting screenshot for request failed:', e?.message || e);
         return err('Couldn’t delete the screenshot. The request is still pending.', 500);
       }
@@ -140,7 +142,7 @@ export const PATCH = tenantRoute(async function PATCH(req: NextRequest) {
       try {
         await applyScheduleChange(r, user.sub);
       } catch (e: any) {
-        await queryRows(`UPDATE employee_requests SET status = 'pending', decided_by = NULL, decided_at = NULL, decision_note = NULL WHERE id = $1`, [r.id]);
+        await queryRows(`UPDATE employee_requests SET status = 'pending', decided_by = NULL, decided_at = NULL, decision_note = NULL WHERE id = $1 AND workspace_id = $2`, [r.id, wsId()]);
         console.error('Applying schedule change failed:', e?.message || e);
         return err(isMissingSchema(e) ? WORKFORCE_MIGRATION_NEEDED : 'Couldn’t update the schedule. The request is still pending.', isMissingSchema(e) ? 503 : 500);
       }
@@ -158,8 +160,8 @@ export const PATCH = tenantRoute(async function PATCH(req: NextRequest) {
     const metadata = { from_id: user.sub, from_name: user.name || null, request_id: String(r.id) };
     try {
       const [row] = await queryRows(
-        `INSERT INTO alerts (employee_id, alert_type, title, description, severity, status, metadata) VALUES ($1, 'request_decision', $2, $3, 'low', 'open', $4) RETURNING id, created_at`,
-        [r.employee_id, title, description, metadata],
+        `INSERT INTO alerts (employee_id, alert_type, title, description, severity, status, metadata, workspace_id) VALUES ($1, 'request_decision', $2, $3, 'low', 'open', $4, $5) RETURNING id, created_at`,
+        [r.employee_id, title, description, metadata, wsId()],
       );
       await emitSocketEvent('new-alert', { id: row.id, employee_id: r.employee_id, alert_type: 'request_decision', title, description, severity: 'low', status: 'open', metadata, is_read: false, sent_at: row.created_at, created_at: row.created_at }, { toEmployeeId: String(r.employee_id) }).catch(() => {});
     } catch (e: any) {
@@ -179,10 +181,10 @@ async function applyScheduleChange(r: any, by: string) {
   const date = String(r.work_date).slice(0, 10);
   if (r.kind === 'leave') {
     await queryRows(
-      `INSERT INTO shift_assignments (employee_id, work_date, kind, start_time, end_time, note, updated_by, updated_at)
-       VALUES ($1, $2, 'leave', NULL, NULL, $3, $4, NOW())
+      `INSERT INTO shift_assignments (employee_id, work_date, kind, start_time, end_time, note, updated_by, updated_at, workspace_id)
+       VALUES ($1, $2, 'leave', NULL, NULL, $3, $4, NOW(), $5)
        ON CONFLICT (employee_id, work_date) DO UPDATE SET kind = 'leave', start_time = NULL, end_time = NULL, note = EXCLUDED.note, updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
-      [r.employee_id, date, (r.reason || '').slice(0, 200) || 'Leave', by],
+      [r.employee_id, date, (r.reason || '').slice(0, 200) || 'Leave', by, wsId()],
     );
     return;
   }
@@ -191,10 +193,10 @@ async function applyScheduleChange(r: any, by: string) {
   const sa = shifts.get(a)!.get(date)!, sb = shifts.get(b)!.get(date)!;
   for (const [who, s] of [[a, sb], [b, sa]] as const) {
     await queryRows(
-      `INSERT INTO shift_assignments (employee_id, work_date, kind, start_time, end_time, note, updated_by, updated_at)
-       VALUES ($1, $2, $3, $4, $5, 'Shift swap', $6, NOW())
+      `INSERT INTO shift_assignments (employee_id, work_date, kind, start_time, end_time, note, updated_by, updated_at, workspace_id)
+       VALUES ($1, $2, $3, $4, $5, 'Shift swap', $6, NOW(), $7)
        ON CONFLICT (employee_id, work_date) DO UPDATE SET kind = EXCLUDED.kind, start_time = EXCLUDED.start_time, end_time = EXCLUDED.end_time, note = EXCLUDED.note, updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
-      [who, date, s.kind, s.kind === 'shift' ? s.start : null, s.kind === 'shift' ? s.end : null, by],
+      [who, date, s.kind, s.kind === 'shift' ? s.start : null, s.kind === 'shift' ? s.end : null, by, wsId()],
     );
   }
 }
@@ -215,14 +217,14 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
   if (!reason) return err('Add a reason', 400);
   try {
     const [person] = await queryRows(
-      `SELECT id FROM public.profiles WHERE id::text = $1 AND role = ANY($2::text[]) AND COALESCE(account_status, 'active') = 'active'`,
-      [employeeId, AGENT_TRACKED_ROLES],
+      `SELECT id FROM public.profiles WHERE id::text = $1 AND workspace_id = $3 AND role = ANY($2::text[]) AND COALESCE(account_status, 'active') = 'active'`,
+      [employeeId, AGENT_TRACKED_ROLES, wsId()],
     );
     if (!person) return err('Pick a tracked person', 400);
     const [row] = await queryRows(
-      `INSERT INTO employee_requests (employee_id, kind, work_date, minutes, reason, created_by, history)
-       VALUES ($1, 'manual_time', $2, $3, $4, $5, $6::jsonb) RETURNING id, status`,
-      [person.id, workDate, minutes, reason, user.sub, historyEntry(`Added by ${user.name || 'a manager'}`)],
+      `INSERT INTO employee_requests (employee_id, kind, work_date, minutes, reason, created_by, history, workspace_id)
+       VALUES ($1, 'manual_time', $2, $3, $4, $5, $6::jsonb, $7) RETURNING id, status`,
+      [person.id, workDate, minutes, reason, user.sub, historyEntry(`Added by ${user.name || 'a manager'}`), wsId()],
     );
     return ok({ id: row.id, status: row.status }, 201);
   } catch (e) {

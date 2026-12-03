@@ -1,6 +1,6 @@
 export const dynamic = 'force-dynamic';
 import { NextRequest } from 'next/server';
-import { queryRows, sql } from '@/lib/db';
+import { queryRows, sql, wsId } from '@/lib/db';
 import { requireAuth, ok, err } from '@/lib/api';
 import { tenantRoute } from '@/lib/tenant-context';
 
@@ -58,20 +58,20 @@ export const PATCH = tenantRoute(async function PATCH(req: NextRequest, context:
           `
           UPDATE alerts
           SET is_read = true
-          WHERE id = $1 AND employee_id = $2
+          WHERE id = $1 AND employee_id = $2 AND workspace_id = $3
           RETURNING ${modernSelect}
           `,
-          [resolvedParams.id, user.sub],
+          [resolvedParams.id, user.sub, wsId()],
         );
       } else if (hasStatusColumn) {
         updated = await queryRows(
           `
           UPDATE alerts
           SET status = 'read'
-          WHERE id = $1 AND employee_id = $2
+          WHERE id = $1 AND employee_id = $2 AND workspace_id = $3
           RETURNING ${modernSelect}
           `,
-          [resolvedParams.id, user.sub],
+          [resolvedParams.id, user.sub, wsId()],
         );
         updated = updated.map((row: any) => ({ ...row, is_read: true }));
       } else {
@@ -79,9 +79,9 @@ export const PATCH = tenantRoute(async function PATCH(req: NextRequest, context:
           `
           SELECT ${modernSelect}
           FROM alerts
-          WHERE id = $1 AND employee_id = $2
+          WHERE id = $1 AND employee_id = $2 AND workspace_id = $3
           `,
-          [resolvedParams.id, user.sub],
+          [resolvedParams.id, user.sub, wsId()],
         );
         updated = updated.map((row: any) => ({ ...row, is_read: true }));
       }
@@ -90,10 +90,10 @@ export const PATCH = tenantRoute(async function PATCH(req: NextRequest, context:
         `
         UPDATE alerts
         SET is_read = true
-        WHERE id = $1 AND to_user_id = $2
+        WHERE id = $1 AND to_user_id = $2 AND workspace_id = $3
         RETURNING id, from_user_id, to_user_id, message, is_read, ${legacyTimestamps.sentAt}, ${legacyTimestamps.createdAt}
         `,
-        [resolvedParams.id, user.sub],
+        [resolvedParams.id, user.sub, wsId()],
       );
     }
 

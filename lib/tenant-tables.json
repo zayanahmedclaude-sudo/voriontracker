@@ -63,6 +63,7 @@
     "shift_template_assignments",
     "shift_template_versions",
     "shift_templates",
+    "support_access",
     "teams",
     "timeline_employee_config",
     "timeline_events",

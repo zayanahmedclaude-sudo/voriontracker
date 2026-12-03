@@ -311,3 +311,10 @@ export async function sendScreenshotFlagReportEmail(opts: {
     messageId: info?.messageId,
   });
 }
+
+/** Short plain notice (support access requests and break-glass alerts). */
+export async function sendNoticeEmail(opts: { to: string; subject: string; text: string }) {
+  const t = getTransporter();
+  const html = `<div style="font-family:Arial,sans-serif;font-size:14px;line-height:1.55;color:#101828">${escapeHtml(opts.text).replace(/\n/g, '<br>')}</div>`;
+  await t.sendMail({ from: `"${SMTP_FROM_NAME}" <${SMTP_FROM_EMAIL}>`, to: opts.to, subject: opts.subject, text: opts.text, html });
+}

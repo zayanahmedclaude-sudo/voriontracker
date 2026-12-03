@@ -16,6 +16,7 @@
 
 import crypto from 'crypto';
 import { queryRows } from './db';
+import { currentWorkspaceId } from './tenant-context';
 import { isMissingSchema } from './access';
 
 export const DEFAULT_WORKSPACE_ID = '00000000-0000-0000-0000-000000000001';
@@ -154,7 +155,7 @@ export async function resolveEnrollmentCode(code: unknown): Promise<string | nul
 }
 
 /** Whether requests without a code are refused for this workspace. */
-export async function codeRequired(workspaceId = DEFAULT_WORKSPACE_ID): Promise<boolean> {
+export async function codeRequired(workspaceId = currentWorkspaceId()): Promise<boolean> {
   try {
     const rows = await queryRows('SELECT required FROM agent_enrollment_codes WHERE workspace_id = $1', [workspaceId]);
     return Boolean(rows[0]?.required);
@@ -173,7 +174,7 @@ export type EnrollmentState = {
   rotatedBy: string | null;
 };
 
-export async function getEnrollmentState(workspaceId = DEFAULT_WORKSPACE_ID): Promise<EnrollmentState> {
+export async function getEnrollmentState(workspaceId = currentWorkspaceId()): Promise<EnrollmentState> {
   const empty: EnrollmentState = { migrated: false, hasCode: false, hint: null, required: false, rotatedAt: null, rotatedBy: null };
   if (!(await enrollmentCodesMigrated())) return empty;
   const rows = await queryRows(

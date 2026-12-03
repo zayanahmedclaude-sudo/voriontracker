@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server';
 import { err, ok } from '@/lib/api';
-import { queryRows } from '@/lib/db';
+import { queryRows, wsId } from '@/lib/db';
 import { isMissingSchema } from '@/lib/access';
 import { AGENT_TRACKED_ROLES } from '@/lib/roles';
 import { currentShiftDate } from '@/lib/shifts';
@@ -8,7 +8,7 @@ import { canDo, trackedPeople } from '@/lib/workforce';
 import {
   DATA_REQUEST_DUE_DAYS, DEFAULT_RETENTION, LEGACY_NOTICE_TEXT, LEGACY_NOTICE_VERSION, ageDays, complianceGaps, loadNotices, loadRetention,
 } from '@/lib/compliance';
-import { DEFAULT_WORKSPACE_ID, complianceUser } from './_lib';
+import { complianceUser } from './_lib';
 import { tenantRoute } from '@/lib/tenant-context';
 
 export const dynamic = 'force-dynamic';
@@ -31,7 +31,7 @@ const DATA_KINDS = ['data_export', 'data_erasure'];
 export const GET = tenantRoute(async function GET(req: NextRequest) {
   const user = await complianceUser(req, 'r');
   if ('status' in user) return user;
-  const ws = DEFAULT_WORKSPACE_ID;
+  const ws = wsId();
   const today = currentShiftDate();
   const can = { u: await canDo(user.sub, user.role, 'compliance', 'u') };
   try {
@@ -41,8 +41,8 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
       trackedPeople(),
       queryRows(
         `SELECT id::text, COALESCE(full_name, email) AS name, COALESCE(account_status, 'active') AS status FROM public.profiles
-          WHERE role = ANY($1::text[]) ORDER BY 2`,
-        [AGENT_TRACKED_ROLES],
+          WHERE role = ANY($1::text[]) AND workspace_id = $2 ORDER BY 2`,
+        [AGENT_TRACKED_ROLES, wsId()],
       ),
     ]);
     const lastScreenshotRun = await queryRows(`SELECT heartbeat_at FROM scheduled_job_leases WHERE job_name = 'screenshot-retention'`)

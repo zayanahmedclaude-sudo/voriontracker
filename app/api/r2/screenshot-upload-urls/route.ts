@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { featureOffResponse } from '@/lib/entitlements';
 import { createR2Upload } from '@/lib/r2';
 import { isCanonicalRegularScreenshotKey, isCanonicalRegularThumbnailKey } from '@/lib/screenshot-keys';
 import {
@@ -8,7 +9,8 @@ import {
 } from '@/lib/screenshot-protocol';
 import { agentOk } from '@/lib/agent-version';
 import { getDevicePrincipal, hasDeviceCredential } from '@/lib/device-auth';
-import { getTokenFromRequest } from '@/lib/auth';
+import { getTokenFromRequest, tokenWorkspace } from '@/lib/auth';
+import { workspaceBlockResponse } from '@/lib/workspace-status';
 import { tenantRoute } from '@/lib/tenant-context';
 
 export const POST = tenantRoute(async function POST(request: NextRequest) {
@@ -20,6 +22,10 @@ export const POST = tenantRoute(async function POST(request: NextRequest) {
   }
   const device = user ? null : await getDevicePrincipal(request);
   if (!user && !device) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const suspended = await workspaceBlockResponse(user ? tokenWorkspace(user) : device!.workspaceId);
+  if (suspended) return suspended;
+  const shotsOff = await featureOffResponse('screenshots', user ? tokenWorkspace(user) : device!.workspaceId);
+  if (shotsOff) return shotsOff;
   const ownerId = user?.sub || `device-${device!.id}`;
   const body = await request.json().catch(() => null);
   const uploads = Array.isArray(body?.uploads) ? body.uploads : [];

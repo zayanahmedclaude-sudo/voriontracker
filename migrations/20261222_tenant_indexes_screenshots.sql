@@ -14,6 +14,7 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_screenshots_ws_employee_time ON publ
 CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_screenshots_ws_retention_regular ON public.screenshots (workspace_id, captured_at, id) WHERE ((storage_expired_at IS NULL) AND ((blob_url IS NOT NULL) OR (thumbnail_url IS NOT NULL) OR (blob_path IS NOT NULL)));
 CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_screenshot_flags_ws_status ON public.screenshot_flags (workspace_id, status, created_at DESC);
 -- Repair: on 2026-12-03 prod had an INVALID idx_screenshots_employee_time (an
--- earlier concurrent build failed). The runner drops an invalid index of the
--- same name before this statement, so it is rebuilt cleanly.
-CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_screenshots_employee_time ON public.screenshots (employee_id, captured_at DESC);
+-- earlier concurrent build failed). It duplicates idx_screenshots_employee_captured
+-- (employee_id, captured_at), which a backward scan already serves, so it is
+-- dropped instead of rebuilt (598 MB less to maintain on every insert).
+DROP INDEX CONCURRENTLY IF EXISTS idx_screenshots_employee_time;

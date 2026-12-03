@@ -43,6 +43,8 @@ const securityHeaders = [
 const nextConfig = {
   ...(basePath ? { basePath } : {}),
   ...(assetPrefix ? { assetPrefix } : {}),
+  // NEXT_DIST_DIR lets a local test build live beside a running dev server (default .next).
+  ...(process.env.NEXT_DIST_DIR ? { distDir: process.env.NEXT_DIST_DIR } : {}),
 output: 'standalone',
   poweredByHeader: false,
   images: {
@@ -62,6 +64,7 @@ output: 'standalone',
       ['/users', '/people'],
       ['/departments', '/teams'],
       ['/download', '/deploy'],
+      ['/live-monitor', '/live'],
       // Payroll was removed from the product.
       ['/payroll', '/timesheets'],
     ].map(([source, destination]) => ({ source, destination, permanent: false }));

@@ -1,4 +1,5 @@
 import { NextRequest } from 'next/server';
+import { getEntitlements } from '@/lib/entitlements';
 import { requireAuth, ok, err } from '@/lib/api';
 import { createSecurityEvent } from '@/lib/security';
 import { emitSocketEvent } from '@/lib/socket';
@@ -17,6 +18,9 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
       canMonitorAll(role)
         ? body?.employee_id || body?.employeeId || user.sub || null
         : user.sub || null;
+    const eventType = String(body?.event_type || body?.eventType || '').trim();
+    // Plan without USB monitoring: USB events aren't recorded.
+    if (/usb/i.test(eventType) && !(await getEntitlements()).usb) return ok({ skipped: 'usb_monitoring_disabled' });
     const event = await createSecurityEvent({
       employeeId: targetEmployeeId,
       computerName: body?.computer_name || body?.computerName || null,

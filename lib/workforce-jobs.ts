@@ -19,11 +19,12 @@ import { queryRows } from './db';
 import { isMissingSchema } from './access';
 import { getSettings } from './settings';
 import { getAllDailyRows } from './reports-handler';
-import { reconcileAllAutomaticCheckouts } from './attendance';
+import { reconcileWorkspaceAutomaticCheckouts } from './attendance';
 import { addDays, currentShiftDate, getTimelineAutoCheckoutCutoffForDate } from './shifts';
 import { runRetention } from './retention';
 import { runScreenshotRetention } from './screenshot-retention';
 import { deliverDueWebhooks } from './webhooks';
+import { runWithWorkspace } from './tenant-context';
 
 export const DEFAULT_WORKSPACE_ID = '00000000-0000-0000-0000-000000000001';
 const CATCH_UP_DAYS = 7;
@@ -51,16 +52,44 @@ async function note(workspaceId: string, job: string, key: string, details: obje
   await queryRows(`UPDATE job_runs SET details = $4 WHERE workspace_id = $1 AND job = $2 AND run_key = $3`, [workspaceId, job, key, details]).catch(() => {});
 }
 
+/** Workspaces the jobs run for: not deleted. Suspended companies still get retention. */
+export async function jobWorkspaces(): Promise<string[]> {
+  try {
+    const rows = await queryRows(`SELECT id::text FROM workspaces WHERE deleted_at IS NULL ORDER BY created_at`);
+    return rows.length ? rows.map((r: any) => r.id) : [DEFAULT_WORKSPACE_ID];
+  } catch (e) {
+    if (!isMissingSchema(e)) throw e;
+    return [DEFAULT_WORKSPACE_ID]; // before 20261209 (no deleted_at): the single workspace
+  }
+}
+
 export async function runWorkforceJobs(now = new Date()) {
   const ran: Array<{ job: string; date: string; details: object }> = [];
+  // Phase 7.1: each company runs in its own tenant context (its zone, its people,
+  // its job_runs markers). One company failing doesn't stop the others.
+  for (const workspaceId of await jobWorkspaces()) {
+    await runWithWorkspace(workspaceId, () => runWorkspaceJobs(workspaceId, now, ran)).catch((e) => {
+      console.warn(`[workforce-jobs] workspace ${workspaceId} failed:`, (e as Error)?.message || e);
+    });
+  }
+  // Webhook deliveries are due every minute, not once a day. Each delivery row
+  // carries its own workspace, so one pass covers every company.
   try {
-    await getSettings(true); // loads the workspace zone history into lib/shifts
-    // One workspace today; Phase 7 loops over workspaces here.
-    const workspaceId = DEFAULT_WORKSPACE_ID;
+    const sent = await deliverDueWebhooks(now);
+    if (sent.sent || sent.failed) ran.push({ job: 'webhooks', date: currentShiftDate(now), details: sent });
+  } catch (e) {
+    if (!isMissingSchema(e)) console.warn('[workforce-jobs] webhook delivery failed:', (e as Error)?.message || e);
+  }
+  return ran;
+}
+
+async function runWorkspaceJobs(workspaceId: string, now: Date, ran: Array<{ job: string; date: string; details: object }>) {
+  try {
+    await getSettings(true); // loads this workspace's zone history into lib/shifts
     const due = boundariesPassed(now, (d) => getTimelineAutoCheckoutCutoffForDate(d), currentShiftDate(now));
     for (const date of due) {
       if (await claim(workspaceId, 'auto-checkout', date)) {
-        const closed = await reconcileAllAutomaticCheckouts();
+        const closed = await reconcileWorkspaceAutomaticCheckouts();
         await note(workspaceId, 'auto-checkout', date, { closed });
         ran.push({ job: 'auto-checkout', date, details: { closed } });
       }
@@ -91,12 +120,4 @@ export async function runWorkforceJobs(now = new Date()) {
   } catch (e) {
     if (!isMissingSchema(e)) throw e; // before the migration there is nothing to mark runs with
   }
-  // Webhook deliveries are due every minute, not once a day.
-  try {
-    const sent = await deliverDueWebhooks(now);
-    if (sent.sent || sent.failed) ran.push({ job: 'webhooks', date: currentShiftDate(now), details: sent });
-  } catch (e) {
-    if (!isMissingSchema(e)) console.warn('[workforce-jobs] webhook delivery failed:', (e as Error)?.message || e);
-  }
-  return ran;
 }

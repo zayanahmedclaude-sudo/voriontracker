@@ -1,11 +1,11 @@
 import { NextRequest } from 'next/server';
 import { err, ok, requireAuth } from '@/lib/api';
-import { queryRows } from '@/lib/db';
+import { queryRows, wsId } from '@/lib/db';
 import { isMissingSchema } from '@/lib/access';
 import { canDo } from '@/lib/workforce';
 import { AGENT_TRACKED_ROLES } from '@/lib/roles';
 import { addDays, currentShiftDate, weekStartDate } from '@/lib/shifts';
-import { DEFAULT_WORKSPACE_ID } from '@/lib/workforce-jobs';
+
 import { AI_RANGES, daysBetween, listAiTools, type AiRange } from '@/lib/ai-usage';
 import { tenantRoute } from '@/lib/tenant-context';
 
@@ -52,9 +52,9 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
     const staff = await queryRows(
       `SELECT p.id::text, COALESCE(NULLIF(p.full_name, ''), p.email) AS name, p.department_id::text AS team_id, d.name AS team
          FROM public.profiles p LEFT JOIN departments d ON d.id = p.department_id
-        WHERE p.role = ANY($1::text[]) AND COALESCE(p.account_status, 'active') = 'active'
+        WHERE p.role = ANY($1::text[]) AND COALESCE(p.account_status, 'active') = 'active' AND p.workspace_id = $2
         ORDER BY 2`,
-      [AGENT_TRACKED_ROLES],
+      [AGENT_TRACKED_ROLES, wsId()],
     );
     const staffIds = staff.map((s: any) => s.id);
 
@@ -80,14 +80,14 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
           WHERE workspace_id = $1 AND (day BETWEEN $2::date AND $3::date OR day BETWEEN $4::date AND $5::date)
             AND employee_id = ANY($6::uuid[])
           GROUP BY 1, 2`,
-        [DEFAULT_WORKSPACE_ID, from, to, prevFrom, prevTo, staffIds],
+        [wsId(), from, to, prevFrom, prevTo, staffIds],
       ),
       queryRows(
         `SELECT day::text AS date, SUM(seconds)::int AS seconds
            FROM ai_tool_usage
           WHERE workspace_id = $1 AND day BETWEEN $2::date AND $3::date AND employee_id = ANY($4::uuid[])
           GROUP BY 1`,
-        [DEFAULT_WORKSPACE_ID, from, to, staffIds],
+        [wsId(), from, to, staffIds],
       ),
     ]);
 

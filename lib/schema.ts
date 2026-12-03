@@ -54,7 +54,7 @@ const REQUIRED_INDEXES = [
   'idx_devices_employee',
   'idx_pending_device_enrollments_status',
   'idx_screenshots_device_time',
-  'idx_screenshots_employee_time',
+  'idx_screenshots_employee_captured',
   'idx_screenshots_capture_local_id_unique',
   'idx_screenshots_r2_key_unique',
   'idx_screenshots_retention_regular',

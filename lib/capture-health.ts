@@ -1,4 +1,4 @@
-import { sql } from './db';
+import { sql, wsId } from './db';
 import { currentWorkspaceId } from './tenant-context';
 import { emitSocketEvent } from './socket';
 import { announceIncidentIfNew, isRuleEnabled } from './alert-rules';
@@ -61,11 +61,12 @@ export async function raiseCaptureHealthAlert(input: {
   const metadata = { ...input.metadata, employeeId: input.employeeId, employeeName: input.employeeName || null, hostname: input.hostname || null, deviceId: input.deviceId };
 
   const inserted = await sql`
-    INSERT INTO device_alerts (employee_id, device_id, hostname, alert_type, severity, title, description, metadata)
-    SELECT ${input.employeeId}, ${input.deviceId}, ${input.hostname || null}, ${input.type}, ${copy.severity}, ${copy.title}, ${description}, ${JSON.stringify(metadata)}::jsonb
+    INSERT INTO device_alerts (workspace_id, employee_id, device_id, hostname, alert_type, severity, title, description, metadata)
+    SELECT ${wsId()}, ${input.employeeId}, ${input.deviceId}, ${input.hostname || null}, ${input.type}, ${copy.severity}, ${copy.title}, ${description}, ${JSON.stringify(metadata)}::jsonb
     WHERE NOT EXISTS (
       SELECT 1 FROM device_alerts da
       WHERE da.device_id = ${input.deviceId}
+        AND da.workspace_id = ${wsId()}
         AND da.alert_type = ${input.type}
         AND da.resolved_at IS NULL
         AND da.detected_at > NOW() - (${ALERT_DEDUP_MINUTES} * INTERVAL '1 minute')
@@ -77,8 +78,8 @@ export async function raiseCaptureHealthAlert(input: {
   // The Device alerts page reads security_events. An unassigned device has no
   // employee; if the column rejects NULL, keep the device_alerts row and socket event.
   await sql`
-    INSERT INTO security_events (employee_id, computer_name, type, target, action, details)
-    VALUES (${input.employeeId}, ${input.hostname || null}, ${input.type}, ${input.hostname || input.deviceId}, 'alerted_admins', ${JSON.stringify(metadata)}::jsonb)
+    INSERT INTO security_events (workspace_id, employee_id, computer_name, type, target, action, details)
+    VALUES (${wsId()}, ${input.employeeId}, ${input.hostname || null}, ${input.type}, ${input.hostname || input.deviceId}, 'alerted_admins', ${JSON.stringify(metadata)}::jsonb)
   `.catch((error: any) => console.warn('security_events insert skipped:', error?.message || error));
   // Incidents → Alert rules: the alert is recorded above either way; a rule
   // that is off only stops admins being told.
@@ -130,9 +131,9 @@ export async function checkScreenshotSilence(input: {
   const [row] = await sql`
     SELECT a.check_in,
       (SELECT MAX(s.captured_at) FROM screenshots s
-        WHERE s.employee_id = ${input.employeeId} AND s.captured_at > NOW() - INTERVAL '1 day') AS last_shot
+        WHERE s.employee_id = ${input.employeeId} AND s.workspace_id = ${wsId()} AND s.captured_at > NOW() - INTERVAL '1 day') AS last_shot
     FROM attendance a
-    WHERE a.employee_id = ${input.employeeId} AND a.check_out IS NULL
+    WHERE a.employee_id = ${input.employeeId} AND a.workspace_id = ${wsId()} AND a.check_out IS NULL
     ORDER BY a.check_in DESC
     LIMIT 1
   `;

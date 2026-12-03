@@ -1,11 +1,11 @@
 import { NextRequest } from 'next/server';
 import { err, ok, requireAuth } from '@/lib/api';
-import { queryRows } from '@/lib/db';
+import { queryRows, wsId } from '@/lib/db';
 import { isMissingSchema } from '@/lib/access';
 import { canDo } from '@/lib/workforce';
 import { getSettings } from '@/lib/settings';
 import { emitSocketEvent } from '@/lib/socket';
-import { DEFAULT_WORKSPACE_ID } from '@/lib/workforce-jobs';
+
 import { DEFAULT_SETTINGS, cleanSettings } from '@/lib/integrity';
 import { INTEGRITY_MIGRATION, loadIntegritySettings } from './store';
 import { tenantRoute } from '@/lib/tenant-context';
@@ -22,7 +22,6 @@ export const dynamic = 'force-dynamic';
 // right sees every person in the workspace, like the review queue.
 // Nothing here changes hours, pay or scores.
 
-const WS = DEFAULT_WORKSPACE_ID;
 const MIGRATION_NEEDED = `Run ${INTEGRITY_MIGRATION} on the database first.`;
 
 export const GET = tenantRoute(async function GET(req: NextRequest) {
@@ -54,7 +53,7 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
            LEFT JOIN public.profiles r ON r.id = f.reviewed_by
           WHERE f.workspace_id = $1 ${where}
           ORDER BY f.started_at DESC LIMIT 200`,
-        [WS],
+        [wsId()],
       ),
       queryRows(
         `WITH m AS (SELECT (date_trunc('month', NOW() AT TIME ZONE $2) AT TIME ZONE $2) AS start)
@@ -63,7 +62,7 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
                 COUNT(*) FILTER (WHERE f.status = 'confirmed' AND f.reviewed_at >= m.start)::int AS confirmed,
                 COUNT(DISTINCT f.employee_id) FILTER (WHERE f.started_at >= m.start)::int AS people
            FROM integrity_flags f, m WHERE f.workspace_id = $1`,
-        [WS, zone],
+        [wsId(), zone],
       ),
     ]);
     return ok({
@@ -113,7 +112,7 @@ export const PATCH = tenantRoute(async function PATCH(req: NextRequest) {
               updated_at = NOW()
         WHERE id = $1::uuid AND workspace_id = $5
         RETURNING id::text, reviewed_at`,
-      [id, status, user.sub, note, WS],
+      [id, status, user.sub, note, wsId()],
     );
     if (!rows.length) return err('Flag not found', 404);
     return ok({ ok: true, id, status, reviewedAt: rows[0].reviewed_at });
@@ -130,16 +129,16 @@ async function ask(user: { sub: string; name?: string | null }, id: string, mess
   const [flag] = await queryRows(
     `SELECT f.id::text, f.employee_id::text, p.account_status FROM integrity_flags f JOIN public.profiles p ON p.id = f.employee_id
       WHERE f.id = $1::uuid AND f.workspace_id = $2`,
-    [id, WS],
+    [id, wsId()],
   );
   if (!flag) return err('Flag not found', 404);
   if ((flag.account_status || 'active') !== 'active') return err('This person’s account is no longer active', 410);
   const title = `Message from ${user.name || 'your manager'}`;
   const metadata = { from_id: user.sub, from_name: user.name || null, integrity_flag_id: id };
   const [row] = await queryRows(
-    `INSERT INTO alerts (employee_id, alert_type, title, description, severity, status, metadata)
-     VALUES ($1, 'message', $2, $3, 'low', 'open', $4) RETURNING id, created_at`,
-    [flag.employee_id, title, message, metadata],
+    `INSERT INTO alerts (employee_id, alert_type, title, description, severity, status, metadata, workspace_id)
+     VALUES ($1, 'message', $2, $3, 'low', 'open', $4, $5) RETURNING id, created_at`,
+    [flag.employee_id, title, message, metadata, wsId()],
   );
   // Remember that the person was asked (shown on the flag).
   await queryRows(
@@ -148,7 +147,7 @@ async function ask(user: { sub: string; name?: string | null }, id: string, mess
                        COALESCE(evidence->'asks', '[]'::jsonb) || jsonb_build_array(jsonb_build_object('at', NOW(), 'by', $2::text, 'byName', $3::text))),
             updated_at = NOW()
       WHERE id = $1::uuid AND workspace_id = $4`,
-    [id, user.sub, user.name || null, WS],
+    [id, user.sub, user.name || null, wsId()],
   );
   try {
     await emitSocketEvent('new-alert', {
@@ -174,7 +173,7 @@ export const PUT = tenantRoute(async function PUT(req: NextRequest) {
        ON CONFLICT (workspace_id) DO UPDATE SET integrity_threshold = EXCLUDED.integrity_threshold,
               integrity_ignore_calls = EXCLUDED.integrity_ignore_calls, jiggler_processes = EXCLUDED.jiggler_processes,
               updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
-      [WS, next.threshold, next.ignoreCalls, next.jigglerProcesses, user.sub],
+      [wsId(), next.threshold, next.ignoreCalls, next.jigglerProcesses, user.sub],
     );
     return ok({ ok: true, settings: next });
   } catch (e: any) {

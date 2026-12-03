@@ -52,3 +52,19 @@ test('every tenant API route handler is wrapped in tenantRoute()', () => {
   assert.deepEqual(problems, []);
   assert.ok(handlers > 150, `expected the wrapped handlers to be found (got ${handlers})`);
 });
+
+test('API routes never hard-code the default workspace (use wsId() / the tenant context)', () => {
+  const offenders = [];
+  (function walk(dir) {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) { walk(p); continue; }
+      if (!/\.ts$/.test(e.name)) continue;
+      const rel = path.relative(root, p).split(path.sep).join('/');
+      // platform console is cross-tenant; announcements falls back for pre-ws tokens only
+      if (rel.startsWith('app/api/platform/') || rel === 'app/api/announcements/route.ts' || rel === 'app/api/compliance/_lib.ts') continue;
+      if (/\bDEFAULT_WORKSPACE_ID\b/.test(fs.readFileSync(p, 'utf8'))) offenders.push(rel);
+    }
+  })(path.join(root, 'app', 'api'));
+  assert.deepEqual(offenders, []);
+});

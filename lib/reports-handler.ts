@@ -3,7 +3,7 @@ import { activityMinutes } from './timeline-view';
 import { attachTimelineAudit } from '@/lib/timeline-audit';
 ﻿// app/api/reports/route.ts
 import { NextRequest } from 'next/server';
-import { queryRows, sql } from '@/lib/db';
+import { queryRows, sql, wsId } from '@/lib/db';
 import { requireAuth, ok, err } from '@/lib/api';
 import { createExportAccessLog } from '@/lib/export-access';
 import { cached } from '@/lib/cache';
@@ -103,6 +103,7 @@ async function getTimelineRowsForEmployees(employeeIds: string[], range: Timelin
         SELECT id, employee_id, check_in, check_out
         FROM attendance
         WHERE employee_id = ANY(${employeeIds}::uuid[])
+          AND workspace_id = ${wsId()}
           AND check_in < ${range.endIso}
           AND COALESCE(check_out, NOW()) > ${range.startIso}
       ),
@@ -141,6 +142,7 @@ async function getTimelineRowsForEmployees(employeeIds: string[], range: Timelin
       FROM breaks b
       JOIN attendance a ON a.id = b.attendance_id
       WHERE a.employee_id = ANY(${employeeIds}::uuid[])
+        AND a.workspace_id = ${wsId()}
         AND b.start_time < ${range.endIso}
         AND COALESCE(b.end_time, NOW()) > ${range.startIso}
     `,
@@ -148,6 +150,7 @@ async function getTimelineRowsForEmployees(employeeIds: string[], range: Timelin
       SELECT employee_id, session_id, active_app, activity_pct, captured_at
       FROM screenshots
       WHERE employee_id = ANY(${employeeIds}::uuid[])
+        AND workspace_id = ${wsId()}
         AND captured_at >= ${range.startIso}
         AND captured_at < ${range.endIso}
     `,
@@ -383,6 +386,7 @@ export async function getDailyReportData(date: string, context: ReportsContext) 
       JOIN public.profiles p ON p.id = ca.employee_id
       LEFT JOIN employee_status es ON es.employee_id = p.id
       WHERE ca.client_id = ${userSub}
+        AND ca.workspace_id = ${wsId()}
         AND p.role = ANY(${AGENT_TRACKED_ROLES}::text[])
         AND COALESCE(p.account_status, 'active') = 'active'
       ORDER BY p.full_name
@@ -474,6 +478,7 @@ export async function getDailyReportData(date: string, context: ReportsContext) 
       SELECT id, full_name, role, department_id
       FROM public.profiles
       WHERE role = ANY(${AGENT_TRACKED_ROLES})
+        AND workspace_id = ${wsId()}
         AND COALESCE(account_status, 'active') = 'active'
         AND (
           (${isEmployee} = true AND id = ${userSub})
@@ -569,7 +574,7 @@ async function getWorkInsightReport(period: 'weekly' | 'monthly', isEmployee: bo
       SELECT attendance_id, COALESCE(SUM(COALESCE(duration_minutes, 0)), 0) AS break_minutes
       FROM breaks
       WHERE attendance_id IN (
-        SELECT id FROM attendance WHERE check_in >= ${periodStartSql} AND check_in < ${periodEndSql}
+        SELECT id FROM attendance WHERE workspace_id = $4::uuid AND check_in >= ${periodStartSql} AND check_in < ${periodEndSql}
       )
       GROUP BY attendance_id
     ),
@@ -586,7 +591,7 @@ async function getWorkInsightReport(period: 'weekly' | 'monthly', isEmployee: bo
       JOIN public.profiles p ON p.id = a.employee_id
       WHERE a.check_in >= ${periodStartSql}
         AND a.check_in < ${periodEndSql}
-        AND p.role = ANY($3::text[])
+        AND p.role = ANY($3::text[]) AND p.workspace_id = $4::uuid
         AND COALESCE(p.account_status, 'active') = 'active'
         AND (($1 = true AND a.employee_id = $2::uuid) OR ($1 = false))
     ),
@@ -618,14 +623,14 @@ async function getWorkInsightReport(period: 'weekly' | 'monthly', isEmployee: bo
     FROM bucket_series
     LEFT JOIN bucket_rollup ON bucket_rollup.bucket_start = bucket_series.bucket_start
     ORDER BY bucket_series.bucket_start
-  `, [isEmployee, userSub, AGENT_TRACKED_ROLES]);
+  `, [isEmployee, userSub, AGENT_TRACKED_ROLES, wsId()]);
 
   const employees = await queryRows(`
     WITH break_summary AS (
       SELECT attendance_id, COALESCE(SUM(COALESCE(duration_minutes, 0)), 0) AS break_minutes
       FROM breaks
       WHERE attendance_id IN (
-        SELECT id FROM attendance WHERE check_in >= ${periodStartSql} AND check_in < ${periodEndSql}
+        SELECT id FROM attendance WHERE workspace_id = $4::uuid AND check_in >= ${periodStartSql} AND check_in < ${periodEndSql}
       )
       GROUP BY attendance_id
     ),
@@ -649,7 +654,7 @@ async function getWorkInsightReport(period: 'weekly' | 'monthly', isEmployee: bo
       JOIN public.profiles p ON p.id = a.employee_id
       WHERE a.check_in >= ${periodStartSql}
         AND a.check_in < ${periodEndSql}
-        AND p.role = ANY($3::text[])
+        AND p.role = ANY($3::text[]) AND p.workspace_id = $4::uuid
         AND COALESCE(p.account_status, 'active') = 'active'
         AND (($1 = true AND a.employee_id = $2::uuid) OR ($1 = false))
       GROUP BY a.employee_id
@@ -667,7 +672,7 @@ async function getWorkInsightReport(period: 'weekly' | 'monthly', isEmployee: bo
         AND s.captured_at < ${periodEndSql}
         AND s.active_app IS NOT NULL
         AND TRIM(s.active_app) <> ''
-        AND p.role = ANY($3::text[])
+        AND p.role = ANY($3::text[]) AND p.workspace_id = $4::uuid
         AND COALESCE(p.account_status, 'active') = 'active'
         AND (($1 = true AND s.employee_id = $2::uuid) OR ($1 = false))
       GROUP BY s.employee_id, s.active_app
@@ -692,7 +697,7 @@ async function getWorkInsightReport(period: 'weekly' | 'monthly', isEmployee: bo
       JOIN public.profiles p ON p.id = s.employee_id
       WHERE s.captured_at >= ${periodStartSql}
         AND s.captured_at < ${periodEndSql}
-        AND p.role = ANY($3::text[])
+        AND p.role = ANY($3::text[]) AND p.workspace_id = $4::uuid
         AND COALESCE(p.account_status, 'active') = 'active'
         AND (($1 = true AND s.employee_id = $2::uuid) OR ($1 = false))
       GROUP BY s.employee_id
@@ -727,19 +732,19 @@ async function getWorkInsightReport(period: 'weekly' | 'monthly', isEmployee: bo
     LEFT JOIN attendance_period a ON a.employee_id = p.id
     LEFT JOIN activity_summary act ON act.employee_id = p.id
     LEFT JOIN app_rank ON app_rank.employee_id = p.id
-    WHERE p.role = ANY($3::text[])
+    WHERE p.role = ANY($3::text[]) AND p.workspace_id = $4::uuid
       AND COALESCE(p.account_status, 'active') = 'active'
       AND (($1 = true AND p.id = $2::uuid) OR ($1 = false))
     ORDER BY COALESCE(a.work_minutes, 0) DESC, p.full_name
     LIMIT 100
-  `, [isEmployee, userSub, AGENT_TRACKED_ROLES]);
+  `, [isEmployee, userSub, AGENT_TRACKED_ROLES, wsId()]);
 
   const apps = await queryRows(`
     WITH break_summary AS (
       SELECT attendance_id, COALESCE(SUM(COALESCE(duration_minutes, 0)), 0) AS break_minutes
       FROM breaks
       WHERE attendance_id IN (
-        SELECT id FROM attendance WHERE check_in >= ${periodStartSql} AND check_in < ${periodEndSql}
+        SELECT id FROM attendance WHERE workspace_id = $4::uuid AND check_in >= ${periodStartSql} AND check_in < ${periodEndSql}
       )
       GROUP BY attendance_id
     ),
@@ -758,7 +763,7 @@ async function getWorkInsightReport(period: 'weekly' | 'monthly', isEmployee: bo
       JOIN public.profiles p ON p.id = a.employee_id
       WHERE a.check_in >= ${periodStartSql}
         AND a.check_in < ${periodEndSql}
-        AND p.role = ANY($3::text[])
+        AND p.role = ANY($3::text[]) AND p.workspace_id = $4::uuid
         AND COALESCE(p.account_status, 'active') = 'active'
         AND (($1 = true AND a.employee_id = $2::uuid) OR ($1 = false))
       GROUP BY a.employee_id
@@ -777,7 +782,7 @@ async function getWorkInsightReport(period: 'weekly' | 'monthly', isEmployee: bo
         AND s.captured_at < ${periodEndSql}
         AND s.active_app IS NOT NULL
         AND TRIM(s.active_app) <> ''
-        AND p.role = ANY($3::text[])
+        AND p.role = ANY($3::text[]) AND p.workspace_id = $4::uuid
         AND COALESCE(p.account_status, 'active') = 'active'
         AND (($1 = true AND s.employee_id = $2::uuid) OR ($1 = false))
       GROUP BY s.active_app, s.employee_id, p.full_name
@@ -796,7 +801,7 @@ async function getWorkInsightReport(period: 'weekly' | 'monthly', isEmployee: bo
     LEFT JOIN employee_work ON employee_work.employee_id = app_counts.employee_id
     ORDER BY estimated_seconds DESC, app_counts.avg_activity_pct DESC
     LIMIT 20
-  `, [isEmployee, userSub, AGENT_TRACKED_ROLES]);
+  `, [isEmployee, userSub, AGENT_TRACKED_ROLES, wsId()]);
 
   const summary = {
     total_seconds: employees.reduce((sum: number, row: any) => sum + Number(row.total_seconds || 0), 0),

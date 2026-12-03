@@ -1,11 +1,11 @@
 import { NextRequest } from 'next/server';
 import { randomUUID } from 'crypto';
-import { copyR2Object, getR2KeyFromUrl, putR2Object } from '@/lib/r2';
-import { getExistingColumns, queryRows, sql } from '@/lib/db';
+import { putR2Object } from '@/lib/r2';
+import { getExistingColumns, queryRows, sql, wsId } from '@/lib/db';
 import { requireAuth, err, ok } from '@/lib/api';
 import { hasSmtpConfig, sendScreenshotFlagReportEmail } from '@/lib/mailer';
 import { ensureRoleFeatureSchema } from '@/lib/schema';
-import { DEFAULT_STORAGE_SCOPE, getFlaggedEvidencePrefix, getStorageDatePath } from '@/lib/screenshot-storage';
+import { DEFAULT_STORAGE_SCOPE, getStorageDatePath } from '@/lib/screenshot-storage';
 import {
   canCreateScreenshotFlags,
   canSendFlagReports,
@@ -14,6 +14,7 @@ import {
 } from '@/lib/roles';
 import { emitWorkspaceEvent } from '@/lib/webhooks';
 import { tenantRoute } from '@/lib/tenant-context';
+import { copyScreenshotToEvidence } from '@/lib/screenshot-evidence';
 
 function parseEmailList(value: FormDataEntryValue | null) {
   return String(value || '')
@@ -43,34 +44,8 @@ function getScreenshotUrlExpression(columns: Set<string>, tableAlias = 's') {
   throw new Error('screenshots table is missing its R2 URL column');
 }
 
-function getImageExtension(contentType: string, rawUrl: string) {
-  const normalized = contentType.toLowerCase().split(';')[0].trim();
-  if (normalized === 'image/jpeg') return 'jpg';
-  if (normalized === 'image/webp') return 'webp';
-  if (normalized === 'image/png') return 'png';
-  const pathname = (() => {
-    try {
-      return new URL(rawUrl).pathname;
-    } catch {
-      return '';
-    }
-  })();
-  const match = pathname.match(/\.([a-z0-9]+)$/i);
-  const ext = match?.[1]?.toLowerCase();
-  return ext === 'jpg' || ext === 'jpeg' || ext === 'webp' || ext === 'png' ? (ext === 'jpeg' ? 'jpg' : ext) : 'png';
-}
-
 async function saveFlaggedScreenshotToR2(screenshot: { id: string; file_url: string; employee_id: string; captured_at: string }) {
-  if (!screenshot.file_url) throw new Error('Screenshot has no file URL to flag');
-  const sourceKey = getR2KeyFromUrl(screenshot.file_url);
-  if (!sourceKey) throw new Error('Screenshot URL is not a recognized R2 object');
-  const extension = getImageExtension('image/png', screenshot.file_url);
-  const flaggedName = `flagged-screenshot-${screenshot.id}.${extension}`;
-  const r2Key = `${getFlaggedEvidencePrefix(DEFAULT_STORAGE_SCOPE, screenshot.employee_id, screenshot.captured_at)}${screenshot.id}-${flaggedName}`;
-
-  const r2Object = await copyR2Object(sourceKey, r2Key);
-
-  return { url: r2Object.url, name: flaggedName };
+  return copyScreenshotToEvidence(screenshot);
 }
 
 export const GET = tenantRoute(async function GET(req: NextRequest) {
@@ -86,8 +61,8 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
     const date = searchParams.get('date');
     const availableColumns = await getExistingColumns('screenshots', ['file_url', 'storage_expired_at']);
     const screenshotUrlExpression = getScreenshotUrlExpression(availableColumns);
-    const values: any[] = [];
-    const filters: string[] = [];
+    const values: any[] = [wsId()];
+    const filters: string[] = ['sf.workspace_id = $1'];
 
     if (employeeId) {
       values.push(employeeId);
@@ -123,7 +98,7 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
         employee.full_name AS employee_name,
         flagged_by.full_name AS flagged_by_name
       FROM screenshot_flags sf
-      JOIN screenshots s ON s.id = sf.screenshot_id
+      JOIN screenshots s ON s.id = sf.screenshot_id AND s.workspace_id = sf.workspace_id
       JOIN public.profiles employee ON employee.id = sf.employee_id
       JOIN public.profiles flagged_by ON flagged_by.id = sf.flagged_by
       LEFT JOIN public.profiles resolver ON resolver.id = sf.resolved_by
@@ -170,9 +145,9 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
       `SELECT s.id, ${screenshotUrlExpression} AS file_url, s.storage_expired_at, s.captured_at, s.employee_id, p.full_name AS employee_name
       FROM screenshots s
       JOIN public.profiles p ON p.id = s.employee_id
-      WHERE s.id = $1
+      WHERE s.id = $1 AND s.workspace_id = $2
       LIMIT 1`,
-      [screenshotId],
+      [screenshotId, wsId()],
     );
     const screenshot = screenshotRows?.[0];
     if (!screenshot) return err('Screenshot not found', 404);
@@ -295,6 +270,7 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
 
     const [flag] = await sql`
       INSERT INTO screenshot_flags (
+        workspace_id,
         screenshot_id,
         employee_id,
         flagged_by,
@@ -308,6 +284,7 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
         email_sent_at
       )
       VALUES (
+        ${wsId()},
         ${screenshot.id},
         ${screenshot.employee_id},
         ${user.sub},

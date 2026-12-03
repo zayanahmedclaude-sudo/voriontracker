@@ -1,12 +1,12 @@
 import { NextRequest } from 'next/server';
 import { err, ok } from '@/lib/api';
-import { queryRows } from '@/lib/db';
+import { queryRows, wsId } from '@/lib/db';
 import { isMissingSchema } from '@/lib/access';
 import { createExportAccessLog } from '@/lib/export-access';
 import { buildPersonDataExport } from '@/lib/data-export';
 import { COMPLIANCE_MIGRATION_NEEDED, loadHeldIds } from '@/lib/compliance';
 import { EMPTY_ERASURE, addCounts, erasePersonData, erasurePlan, type ErasureCounts } from '@/lib/retention';
-import { DEFAULT_WORKSPACE_ID, complianceUser, historyEntry, messageEmployee } from '../_lib';
+import { complianceUser, historyEntry, messageEmployee } from '../_lib';
 import { tenantRoute } from '@/lib/tenant-context';
 
 export const dynamic = 'force-dynamic';
@@ -32,7 +32,7 @@ async function loadRequest(id: string) {
     `SELECT r.id::text, r.employee_id::text, r.kind, r.status, r.history, COALESCE(p.full_name, p.email) AS name, p.email
        FROM employee_requests r JOIN public.profiles p ON p.id = r.employee_id
       WHERE r.id::text = $1 AND r.workspace_id = $2 AND r.kind IN ('data_export', 'data_erasure')`,
-    [id, DEFAULT_WORKSPACE_ID],
+    [id, wsId()],
   );
   if (!r) throw new Refused('Request not found', 404);
   return r;
@@ -61,8 +61,8 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
   try {
     const r = await loadRequest(String(req.nextUrl.searchParams.get('id') || ''));
     if (r.kind !== 'data_erasure') return err('Only erasure requests have a plan', 400);
-    const held = (await loadHeldIds(DEFAULT_WORKSPACE_ID)).includes(r.employee_id);
-    return ok({ held, plan: await erasurePlan(DEFAULT_WORKSPACE_ID, r.employee_id) });
+    const held = (await loadHeldIds(wsId())).includes(r.employee_id);
+    return ok({ held, plan: await erasurePlan(wsId(), r.employee_id) });
   } catch (e: any) {
     if (e instanceof Refused) return err(e.message, e.status);
     if (isMissingSchema(e)) return err(COMPLIANCE_MIGRATION_NEEDED, 503);
@@ -72,13 +72,13 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
 });
 
 async function runErasure(r: any, user: any, counts: ErasureCounts) {
-  const pass = await erasePersonData(DEFAULT_WORKSPACE_ID, r.employee_id, ERASE_BUDGET_MS);
+  const pass = await erasePersonData(wsId(), r.employee_id, ERASE_BUDGET_MS);
   const total = addCounts(counts, pass.counts);
   const summary = erasureSummary(total, pass.done);
   const what = pass.done ? `Erasure finished. ${summary}` : pass.error ? `Erasure stopped: ${pass.error}` : 'Erasure batch done; more to delete';
   await queryRows(
-    `UPDATE employee_requests SET decision_note = $2, history = history || $3::jsonb WHERE id = $1`,
-    [r.id, summary, historyEntry(what, { erasure: { done: pass.done, counts: total } })],
+    `UPDATE employee_requests SET decision_note = $2, history = history || $3::jsonb WHERE id = $1 AND workspace_id = $4`,
+    [r.id, summary, historyEntry(what, { erasure: { done: pass.done, counts: total } }), wsId()],
   );
   if (pass.error) throw new Error(pass.error);
   if (pass.done) {
@@ -111,8 +111,8 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
       if (r.status === 'pending') {
         const claimed = await queryRows(
           `UPDATE employee_requests SET status = 'approved', decided_by = $2, decided_at = NOW(), decision_note = $3, history = history || $4::jsonb
-            WHERE id = $1 AND status = 'pending' RETURNING id`,
-          [r.id, user.sub, note || 'Export prepared', historyEntry(`Export prepared by ${user.name || 'an admin'}`)],
+            WHERE id = $1 AND status = 'pending' AND workspace_id = $5 RETURNING id`,
+          [r.id, user.sub, note || 'Export prepared', historyEntry(`Export prepared by ${user.name || 'an admin'}`), wsId()],
         );
         if (claimed.length) {
           await messageEmployee(r.employee_id, user, 'Your data export is ready',
@@ -128,8 +128,8 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
       if (!note) throw new Refused('Say why the request is denied');
       const claimed = await queryRows(
         `UPDATE employee_requests SET status = 'denied', decided_by = $2, decided_at = NOW(), decision_note = $3, history = history || $4::jsonb
-          WHERE id = $1 AND status = 'pending' RETURNING id`,
-        [r.id, user.sub, note, historyEntry(`Denied by ${user.name || 'an admin'}`)],
+          WHERE id = $1 AND status = 'pending' AND workspace_id = $5 RETURNING id`,
+        [r.id, user.sub, note, historyEntry(`Denied by ${user.name || 'an admin'}`), wsId()],
       );
       if (!claimed.length) throw new Refused('Someone already decided this request', 409);
       await messageEmployee(r.employee_id, user,
@@ -143,14 +143,14 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
       const progress = erasureProgress(r.history);
       if (action === 'approve' && r.status !== 'pending') throw new Refused('Someone already decided this request', 409);
       if (action === 'continue' && (r.status !== 'approved' || !progress.started || progress.done)) throw new Refused('There’s no erasure in progress for this request', 409);
-      if ((await loadHeldIds(DEFAULT_WORKSPACE_ID)).includes(r.employee_id)) {
+      if ((await loadHeldIds(wsId())).includes(r.employee_id)) {
         throw new Refused(`${r.name} is on legal hold. Release the hold before erasing their data.`, 409);
       }
       if (action === 'approve') {
         const claimed = await queryRows(
           `UPDATE employee_requests SET status = 'approved', decided_by = $2, decided_at = NOW(), decision_note = 'Erasing (in progress)', history = history || $3::jsonb
-            WHERE id = $1 AND status = 'pending' RETURNING id`,
-          [r.id, user.sub, historyEntry(`Approved by ${user.name || 'an admin'}; erasing monitoring data`, { erasure: { done: false, counts: EMPTY_ERASURE } })],
+            WHERE id = $1 AND status = 'pending' AND workspace_id = $4 RETURNING id`,
+          [r.id, user.sub, historyEntry(`Approved by ${user.name || 'an admin'}; erasing monitoring data`, { erasure: { done: false, counts: EMPTY_ERASURE } }), wsId()],
         );
         if (!claimed.length) throw new Refused('Someone already decided this request', 409);
       }

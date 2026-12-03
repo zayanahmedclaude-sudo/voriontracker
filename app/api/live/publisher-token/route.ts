@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server';
-import { sql } from '@/lib/db';
+import { featureOffResponse } from '@/lib/entitlements';
+import { sql, wsId } from '@/lib/db';
 import { requireAuth, err, ok } from '@/lib/api';
 import { canAccessEmployeeLive, createLiveKitToken, ensureLiveKitRoom, getLiveKitRoomName } from '@/lib/livekit';
 import { tenantRoute } from '@/lib/tenant-context';
@@ -9,6 +10,8 @@ export const dynamic = 'force-dynamic';
 export const POST = tenantRoute(async function POST(req: NextRequest) {
   const user = await requireAuth(req);
   if ('status' in user) return user;
+  const liveOff = await featureOffResponse('liveView');
+  if (liveOff) return liveOff;
 
   const { sessionId } = await req.json();
   if (!sessionId) return err('sessionId is required', 400);
@@ -18,6 +21,7 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
     SELECT id, employee_id
     FROM attendance
     WHERE id = ${sessionId}
+      AND workspace_id = ${wsId()}
       AND employee_id = ${user.sub}
       AND check_out IS NULL
     LIMIT 1

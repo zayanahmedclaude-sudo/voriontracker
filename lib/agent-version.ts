@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import type { TokenPayload } from './auth';
+import { peekPlatformRuntime } from './platform-runtime';
 
 const DEFAULT_MIN_SUPPORTED_AGENT_VERSION = '1.1.6';
 
@@ -31,8 +32,15 @@ function compareVersions(left: string, right: string) {
   return 0;
 }
 
+/**
+ * Minimum agent version: Platform settings → "Minimum app version" when set,
+ * else MIN_SUPPORTED_AGENT_VERSION, else the built-in floor. Below it the agent
+ * shows its update banner (X-Agent-Update-Required).
+ */
 export function getMinimumSupportedAgentVersion() {
-  return normalizeVersion(process.env.MIN_SUPPORTED_AGENT_VERSION) || DEFAULT_MIN_SUPPORTED_AGENT_VERSION;
+  return peekPlatformRuntime().minAgentVersion
+    || normalizeVersion(process.env.MIN_SUPPORTED_AGENT_VERSION)
+    || DEFAULT_MIN_SUPPORTED_AGENT_VERSION;
 }
 
 export function getAgentVersionWarning(req: NextRequest, user?: TokenPayload | null) {

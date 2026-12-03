@@ -1,9 +1,9 @@
 import { NextRequest } from 'next/server';
 import { err, ok, requireAuth } from '@/lib/api';
-import { sql } from '@/lib/db';
+import { sql, wsId } from '@/lib/db';
 import { isMissingSchema } from '@/lib/access';
 import { canDo } from '@/lib/workforce';
-import { DEFAULT_WORKSPACE_ID } from '@/lib/workforce-jobs';
+
 import { getAlertRules, invalidateAlertRules, isRuleKey } from '@/lib/alert-rules';
 import { tenantRoute } from '@/lib/tenant-context';
 
@@ -36,7 +36,7 @@ export const PUT = tenantRoute(async function PUT(req: NextRequest) {
   try {
     await sql`
       INSERT INTO alert_rules (workspace_id, rule_key, enabled, updated_by, updated_at)
-      VALUES (${DEFAULT_WORKSPACE_ID}, ${key}, ${body.enabled}, ${user.sub}, NOW())
+      VALUES (${wsId()}, ${key}, ${body.enabled}, ${user.sub}, NOW())
       ON CONFLICT (workspace_id, rule_key) DO UPDATE
         SET enabled = EXCLUDED.enabled, updated_by = EXCLUDED.updated_by, updated_at = NOW()
     `;

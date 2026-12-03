@@ -4,6 +4,7 @@
 // on /api/settings. Billing arrives with the platform phase.
 
 import { Suspense, useCallback, useEffect, useState, type ReactNode } from 'react';
+import { SupportAccessCard } from '@/components/SupportAccessCard';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { apiFetch } from '@/lib/api-client';
 import { useAuthStore } from '@/store/auth';
@@ -236,6 +237,7 @@ function SettingsPage() {
       {s && tab === 'Security' && (
         <>
           {!s.canEditSecurity && <div className="card pad sub">Only Super Admins can change security settings.</div>}
+          <SupportAccessCard />
           <section className="card pad" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div className="row" style={{ justifyContent: 'space-between' }}>
               <div><h2>Single sign-on</h2><div className="sub">OpenID Connect with Microsoft Entra ID, Google, Okta or any OIDC provider</div></div>

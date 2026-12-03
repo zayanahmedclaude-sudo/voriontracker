@@ -1,7 +1,8 @@
 import { NextRequest } from 'next/server';
+import { getEntitlements } from '@/lib/entitlements';
 import { requireAuth, ok, err } from '@/lib/api';
 import { getEffectivePolicyForEmployee, listEffectiveBlockedApps, listEffectiveBlockedWebsites } from '@/lib/security';
-import { sql } from '@/lib/db';
+import { sql, wsId } from '@/lib/db';
 import { requireAgentProtocol } from '@/lib/screenshot-protocol';
 import { agentOk } from '@/lib/agent-version';
 import { getSettings } from '@/lib/settings';
@@ -18,7 +19,7 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
   if ('status' in user) return user;
 
   try {
-    const rows = await sql`SELECT email, department_id FROM public.profiles WHERE id = ${user.sub} LIMIT 1`;
+    const rows = await sql`SELECT email, department_id FROM public.profiles WHERE id = ${user.sub} AND workspace_id = ${wsId()} LIMIT 1`;
     const profile = rows?.[0];
     const context = { employeeId: user.sub, employeeEmail: profile?.email || null, departmentId: profile?.department_id || null };
     // This person's shift windows (today's shift date and the next one), resolved on the server.
@@ -36,6 +37,7 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
       getSettings().catch(() => null),
       getAgentInsightsBundle().catch(() => null),
     ]);
+    const ent = await getEntitlements();
     return agentOk(req, user, {
       policy: { blockApps: policy.blockApps, blockWebsites: policy.blockWebsites, killProcess: policy.killProcess, showWarning: policy.showWarning, updatedAt: policy.updatedAt },
       blockedApps,
@@ -43,6 +45,9 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
       // Workspace settings (Settings → Tracking). Agents before 1.3 ignore this.
       tracking: settings ? {
         captureIntervalSec: settings.screenshotIntervalSec,
+        // Plan switch (Platform console): false = take no screenshots at all.
+        screenshotsEnabled: ent.screenshots,
+        usbMonitoring: ent.usb,
         idleAfterSec: settings.idleAfterSec,
         timezone: settings.timezone,
         // Workspace shift (Settings → General), e.g. 16:00 → 07:00 crosses midnight. workDays: 0 = Sunday.

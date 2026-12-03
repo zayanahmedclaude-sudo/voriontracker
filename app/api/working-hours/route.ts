@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server';
 import { err, ok, requireAuth } from '@/lib/api';
-import { queryRows, withTransaction } from '@/lib/db';
+import { queryRows, withTransaction, wsId } from '@/lib/db';
 import { isMissingSchema } from '@/lib/access';
 import { canManageSecurity, normalizeRole } from '@/lib/roles';
 import { getSettings, updateSettings } from '@/lib/settings';
@@ -44,16 +44,18 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
   try {
     if (req.nextUrl.searchParams.get('view') === 'check') return ok(await cached(`working-hours:check:${currentShiftDate()}`, 6 * 3600, shiftCheck));
     const settings = await getSettings(true);
+    const ws = wsId();
     const [templates, versions, assignments, depts, people] = await Promise.all([
-      queryRows(`SELECT id::text, name, time_zone, kind, archived FROM shift_templates ORDER BY created_at`),
-      queryRows(`SELECT template_id::text, effective_from::text, start_time, end_time, work_days FROM shift_template_versions ORDER BY effective_from`),
-      queryRows(`SELECT a.id::text, a.template_id::text, a.employee_id::text, a.department_id::text, a.everyone, a.effective_from::text FROM shift_template_assignments a ORDER BY a.effective_from`),
+      queryRows(`SELECT id::text, name, time_zone, kind, archived FROM shift_templates WHERE workspace_id = $1 ORDER BY created_at`, [ws]),
+      queryRows(`SELECT template_id::text, effective_from::text, start_time, end_time, work_days FROM shift_template_versions WHERE workspace_id = $1 ORDER BY effective_from`, [ws]),
+      queryRows(`SELECT a.id::text, a.template_id::text, a.employee_id::text, a.department_id::text, a.everyone, a.effective_from::text FROM shift_template_assignments a WHERE a.workspace_id = $1 ORDER BY a.effective_from`, [ws]),
       queryRows(`SELECT d.id::text, d.name, d.time_zone, COUNT(p.id)::int AS people
-                   FROM departments d LEFT JOIN public.profiles p ON p.department_id = d.id AND COALESCE(p.account_status, 'active') = 'active'
-                  GROUP BY d.id ORDER BY d.name`),
+                   FROM departments d LEFT JOIN public.profiles p ON p.department_id = d.id AND p.workspace_id = d.workspace_id AND COALESCE(p.account_status, 'active') = 'active'
+                  WHERE d.workspace_id = $1
+                  GROUP BY d.id ORDER BY d.name`, [ws]),
       queryRows(`SELECT p.id::text, p.full_name AS name, p.department_id::text, p.time_zone, p.detected_time_zone, p.detected_time_zone_since
-                   FROM public.profiles p WHERE COALESCE(p.account_status, 'active') = 'active' AND p.role = ANY($1::text[]) ORDER BY p.full_name`,
-                 [['employee', 'hr', 'qa_manager', 'qa_lead', 'qa']]),
+                   FROM public.profiles p WHERE p.workspace_id = $2 AND COALESCE(p.account_status, 'active') = 'active' AND p.role = ANY($1::text[]) ORDER BY p.full_name`,
+                 [['employee', 'hr', 'qa_manager', 'qa_lead', 'qa'], ws]),
     ]);
     return ok({
       migrated: true, canEdit, today: currentShiftDate(),
@@ -81,8 +83,8 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
 async function impact(timezone: string, dayStart: string, dayEnd: string, from: string) {
   const s = await getSettings(true);
   const [people, templates] = await Promise.all([
-    queryRows(`SELECT COUNT(*)::int AS n FROM public.profiles WHERE COALESCE(account_status, 'active') = 'active' AND role = ANY($1::text[])`, [['employee', 'hr', 'qa_manager', 'qa_lead', 'qa']]),
-    queryRows(`SELECT COUNT(*)::int AS n FROM shift_templates WHERE NOT archived AND time_zone = $1`, [s.timezone]).catch(() => [{ n: 0 }]),
+    queryRows(`SELECT COUNT(*)::int AS n FROM public.profiles WHERE workspace_id = $2 AND COALESCE(account_status, 'active') = 'active' AND role = ANY($1::text[])`, [['employee', 'hr', 'qa_manager', 'qa_lead', 'qa'], wsId()]),
+    queryRows(`SELECT COUNT(*)::int AS n FROM shift_templates WHERE workspace_id = $2 AND NOT archived AND time_zone = $1`, [s.timezone, wsId()]).catch(() => [{ n: 0 }]),
   ]);
   const day = new Date(from + 'T12:00:00Z').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
   const city = timezone === 'UTC' ? 'UTC' : timezone.split('/').pop()!.replace(/_/g, ' ');
@@ -141,31 +143,37 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
     // ---- apply
     await updateSettings({ timezone, shiftStart: report.dayStart, shiftEnd: report.dayEnd, workDays, weekStart: weekStart as any }, user.sub, effectiveFrom);
     const created: Record<string, string> = {};
+    const ws = wsId();
     await withTransaction(async (client) => {
-      // Older shifts are archived (hidden from the setup flow); their assignments still cover past days,
-      // and the new assignments below win from effectiveFrom.
-      await client.query(`UPDATE shift_templates SET archived = TRUE WHERE NOT archived`);
+      // Older shifts of THIS company are archived (hidden from the setup flow); their assignments still
+      // cover past days, and the new assignments below win from effectiveFrom.
+      await client.query(`UPDATE shift_templates SET archived = TRUE WHERE workspace_id = $1 AND NOT archived`, [ws]);
       for (const t of templates) {
-        const r = await client.query(`INSERT INTO shift_templates (name, time_zone, kind, created_by) VALUES ($1, $2, $3, $4) RETURNING id::text`, [t.name, t.timeZone, t.kind, user.sub]);
+        const r = await client.query(`INSERT INTO shift_templates (name, time_zone, kind, created_by, workspace_id) VALUES ($1, $2, $3, $4, $5) RETURNING id::text`, [t.name, t.timeZone, t.kind, user.sub, ws]);
         created[t.key] = r.rows[0].id;
         await client.query(
-          `INSERT INTO shift_template_versions (template_id, effective_from, start_time, end_time, work_days, created_by) VALUES ($1, $2, $3, $4, $5::smallint[], $6)`,
-          [r.rows[0].id, effectiveFrom, t.start, t.end, t.workDays, user.sub],
+          `INSERT INTO shift_template_versions (template_id, effective_from, start_time, end_time, work_days, created_by, workspace_id) VALUES ($1, $2, $3, $4, $5::smallint[], $6, $7)`,
+          [r.rows[0].id, effectiveFrom, t.start, t.end, t.workDays, user.sub, ws],
         );
       }
       if (everyoneKey != null) {
-        await client.query(`INSERT INTO shift_template_assignments (template_id, everyone, effective_from, created_by) VALUES ($1, TRUE, $2, $3)`, [created[everyoneKey], effectiveFrom, user.sub]);
+        await client.query(`INSERT INTO shift_template_assignments (template_id, everyone, effective_from, created_by, workspace_id) VALUES ($1, TRUE, $2, $3, $4)`, [created[everyoneKey], effectiveFrom, user.sub, ws]);
       } else {
         for (const [dept, key] of Object.entries(teamMap)) {
           if (!created[String(key)]) continue;
-          await client.query(`INSERT INTO shift_template_assignments (template_id, department_id, effective_from, created_by) VALUES ($1, $2, $3, $4)`, [created[String(key)], dept, effectiveFrom, user.sub]);
+          // The team id comes from the request: only teams of this company are assigned.
+          await client.query(
+            `INSERT INTO shift_template_assignments (template_id, department_id, effective_from, created_by, workspace_id)
+             SELECT $1, d.id, $3, $4, $5 FROM departments d WHERE d.id::text = $2 AND d.workspace_id = $5`,
+            [created[String(key)], dept, effectiveFrom, user.sub, ws],
+          );
         }
       }
       const teamZones = body.teamZones && typeof body.teamZones === 'object' ? body.teamZones : {};
       for (const [dept, zone] of Object.entries(teamZones)) {
-        if (zone == null || zone === '' || isValidZone(zone)) await client.query(`UPDATE departments SET time_zone = $2 WHERE id::text = $1`, [dept, zone || null]);
+        if (zone == null || zone === '' || isValidZone(zone)) await client.query(`UPDATE departments SET time_zone = $2 WHERE id::text = $1 AND workspace_id = $3`, [dept, zone || null, ws]);
       }
-      await client.query(`UPDATE public.workspace_settings SET working_hours_set_at = NOW() WHERE id = 1`);
+      await client.query(`UPDATE public.workspace_settings SET working_hours_set_at = NOW() WHERE workspace_id = $1`, [ws]);
     });
     return ok({ ok: true, effectiveFrom, templates: created, report });
   } catch (e) {
@@ -183,11 +191,11 @@ export const PUT = tenantRoute(async function PUT(req: NextRequest) {
   if (zoneOrNull && !isValidZone(zoneOrNull)) return err('Unknown time zone', 400);
   try {
     if (body?.action === 'person-zone') {
-      const r = await queryRows(`UPDATE public.profiles SET time_zone = $2 WHERE id::text = $1 RETURNING id`, [String(body.employeeId || ''), zoneOrNull]);
+      const r = await queryRows(`UPDATE public.profiles SET time_zone = $2 WHERE id::text = $1 AND workspace_id = $3 RETURNING id`, [String(body.employeeId || ''), zoneOrNull, wsId()]);
       return r.length ? ok({ ok: true }) : err('Person not found', 404);
     }
     if (body?.action === 'team-zone') {
-      const r = await queryRows(`UPDATE departments SET time_zone = $2 WHERE id::text = $1 RETURNING id`, [String(body.departmentId || ''), zoneOrNull]);
+      const r = await queryRows(`UPDATE departments SET time_zone = $2 WHERE id::text = $1 AND workspace_id = $3 RETURNING id`, [String(body.departmentId || ''), zoneOrNull, wsId()]);
       return r.length ? ok({ ok: true }) : err('Team not found', 404);
     }
     if (body?.action === 'template') {
@@ -195,11 +203,11 @@ export const PUT = tenantRoute(async function PUT(req: NextRequest) {
       if (!HHMM.test(body.start) || !HHMM.test(body.end) || body.start === body.end || !wd.length) return err('Use times like 09:00 and 17:00 and pick work days', 400);
       const from = isDate(body.effectiveFrom) && body.effectiveFrom >= currentShiftDate() ? body.effectiveFrom : addDays(currentShiftDate(), 1);
       const r = await queryRows(
-        `INSERT INTO shift_template_versions (template_id, effective_from, start_time, end_time, work_days, created_by)
-         SELECT id, $2, $3, $4, $5::smallint[], $6 FROM shift_templates WHERE id::text = $1
+        `INSERT INTO shift_template_versions (template_id, effective_from, start_time, end_time, work_days, created_by, workspace_id)
+         SELECT id, $2, $3, $4, $5::smallint[], $6, workspace_id FROM shift_templates WHERE id::text = $1 AND workspace_id = $7
          ON CONFLICT (template_id, effective_from) DO UPDATE SET start_time = EXCLUDED.start_time, end_time = EXCLUDED.end_time, work_days = EXCLUDED.work_days
          RETURNING id`,
-        [String(body.templateId || ''), from, body.start, body.end, wd, user.sub],
+        [String(body.templateId || ''), from, body.start, body.end, wd, user.sub, wsId()],
       );
       return r.length ? ok({ ok: true, effectiveFrom: from }) : err('Shift not found', 404);
     }

@@ -1,10 +1,10 @@
 import { NextRequest } from 'next/server';
 import { err, ok } from '@/lib/api';
-import { queryRows } from '@/lib/db';
+import { queryRows, wsId } from '@/lib/db';
 import { isMissingSchema } from '@/lib/access';
 import { trackedPeople } from '@/lib/workforce';
 import { COMPLIANCE_MIGRATION_NEEDED, loadNotices } from '@/lib/compliance';
-import { DEFAULT_WORKSPACE_ID, complianceUser, messageEmployee } from '../_lib';
+import { complianceUser, messageEmployee } from '../_lib';
 import { tenantRoute } from '@/lib/tenant-context';
 
 export const dynamic = 'force-dynamic';
@@ -17,12 +17,12 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
   const user = await complianceUser(req, 'u');
   if ('status' in user) return user;
   try {
-    const notices = await loadNotices(DEFAULT_WORKSPACE_ID);
+    const notices = await loadNotices(wsId());
     if (!notices?.length) return err(COMPLIANCE_MIGRATION_NEEDED, 503);
     const current = notices[0];
     const consented = new Set((await queryRows(
       `SELECT employee_id::text AS id FROM monitoring_consents WHERE workspace_id = $1 AND notice_version = $2`,
-      [DEFAULT_WORKSPACE_ID, current.version],
+      [wsId(), current.version],
     )).map((r: any) => r.id));
     const pending = (await trackedPeople()).filter((p) => !consented.has(p.id));
     let sent = 0;

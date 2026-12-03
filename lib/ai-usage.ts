@@ -6,10 +6,10 @@
 // Tables come from migrations/20261212_insights.sql; callers catch
 // isMissingSchema() and show "migration needed" until it is applied.
 
-import { queryRows } from './db';
+import { queryRows, wsId } from './db';
 import { createBlockedWebsite, deleteBlockedWebsite } from './security';
 import { notifyPolicyChanged } from './policy-notify';
-import { DEFAULT_WORKSPACE_ID } from './workforce-jobs';
+import { currentWorkspaceId } from './tenant-context';
 
 export const AI_USAGE_MIGRATION = 'migrations/20261212_insights.sql';
 export const AI_USAGE_MIGRATION_NEEDED = `AI tool usage needs ${AI_USAGE_MIGRATION} applied to the database first.`;
@@ -47,7 +47,7 @@ export function mapTool(r: any): AiTool {
   };
 }
 
-export async function listAiTools(workspaceId = DEFAULT_WORKSPACE_ID): Promise<AiTool[]> {
+export async function listAiTools(workspaceId = currentWorkspaceId()): Promise<AiTool[]> {
   const rows = await queryRows(
     `SELECT id, name, domains, title_keywords, app_names, status, is_builtin, updated_at
        FROM ai_tools WHERE workspace_id = $1 ORDER BY lower(name)`,
@@ -56,7 +56,7 @@ export async function listAiTools(workspaceId = DEFAULT_WORKSPACE_ID): Promise<A
   return rows.map(mapTool);
 }
 
-export async function getAiTool(id: string, workspaceId = DEFAULT_WORKSPACE_ID): Promise<AiTool | null> {
+export async function getAiTool(id: string, workspaceId = currentWorkspaceId()): Promise<AiTool | null> {
   if (!isUuid(id)) return null;
   const rows = await queryRows(
     `SELECT id, name, domains, title_keywords, app_names, status, is_builtin, updated_at
@@ -123,8 +123,8 @@ export type BlockSync = { added: string[]; removed: string[]; skipped: string[] 
 export async function syncToolWebsiteBlocks(tool: Pick<AiTool, 'id' | 'name' | 'domains' | 'status'>): Promise<BlockSync> {
   const result: BlockSync = { added: [], removed: [], skipped: [] };
   const mine = await queryRows(
-    `SELECT id, domain FROM blocked_websites WHERE scope_type = 'global' AND reason LIKE $1`,
-    [`%${marker(tool.id)}`],
+    `SELECT id, domain FROM blocked_websites WHERE scope_type = 'global' AND reason LIKE $1 AND workspace_id = $2`,
+    [`%${marker(tool.id)}`, wsId()],
   ).catch((e: any) => {
     if (e?.code === '42P01') return [] as any[]; // website blocks never set up yet
     throw e;

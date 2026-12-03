@@ -1,6 +1,6 @@
 ﻿// app/api/screenshots/route.ts
 import { NextRequest } from 'next/server';
-import { getExistingColumns, queryRows, sql } from '@/lib/db';
+import { getExistingColumns, queryRows, sql, wsId } from '@/lib/db';
 import { cachedOk, requireAuth, ok, err } from '@/lib/api';
 import { canDeleteRecords, canMonitorAll, normalizeRole } from '@/lib/roles';
 import {
@@ -120,8 +120,8 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
     let rows;
 
     if (role === 'employee') {
-      const conditions = ['s.employee_id = $1', 's.captured_at < $2'];
-      const values: any[] = [sub, beforeIso];
+      const conditions = ['s.employee_id = $1', 's.captured_at < $2', 's.workspace_id = $3'];
+      const values: any[] = [sub, beforeIso, wsId()];
       if (effectiveStartIso) {
         values.push(effectiveStartIso);
         conditions.push(`s.captured_at >= $${values.length}`);
@@ -135,6 +135,7 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
         conditions.push(`COALESCE(s.active_app, '') ILIKE $${values.length} ESCAPE '\\'`);
       }
       values.push(limit);
+      // tenant-sql: scoped (conditions include s.workspace_id = $3)
       rows = await queryRows(
         `SELECT ${listSelect}
         FROM screenshots s
@@ -152,6 +153,7 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
             FROM client_assignments ca
             JOIN public.profiles p ON p.id = ca.employee_id
             WHERE ca.client_id = ${sub}
+              AND ca.workspace_id = ${wsId()}
               AND p.id = ${filterUserId}
           `
         : await sql`
@@ -159,6 +161,7 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
             FROM client_assignments ca
             JOIN public.profiles p ON p.id = ca.employee_id
             WHERE ca.client_id = ${sub}
+              AND ca.workspace_id = ${wsId()}
           `;
 
       if (!assignedRows.length) {
@@ -206,6 +209,8 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
       ];
       values.push(beforeIso);
       conditions.push(`s.captured_at < $${values.length}::timestamptz`);
+      values.push(wsId());
+      conditions.push(`s.workspace_id = $${values.length}::uuid`);
       if (effectiveStartIso) {
         values.push(effectiveStartIso);
         conditions.push(`s.captured_at >= $${values.length}::timestamptz`);
@@ -219,6 +224,7 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
         conditions.push(`COALESCE(s.active_app, '') ILIKE $${values.length} ESCAPE '\\'`);
       }
       const limitIndex = values.push(limit);
+      // tenant-sql: scoped (conditions include s.workspace_id)
       rows = await queryRows(
         `WITH assignment_windows(employee_id, shift_start, shift_end, first_start, first_end, has_second, second_start, second_end) AS (
            VALUES ${valueRows.join(', ')}
@@ -234,8 +240,8 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
         values,
       );
     } else if (canMonitorAll(role)) {
-      const conditions = ['s.captured_at < $1'];
-      const values: any[] = [beforeIso];
+      const conditions = ['s.captured_at < $1', 's.workspace_id = $2'];
+      const values: any[] = [beforeIso, wsId()];
       if (filterUserId) {
         values.push(filterUserId);
         conditions.push(`s.employee_id = $${values.length}`);
@@ -256,6 +262,7 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
       if (filterUserId) {
         // fall through to shared query below
       }
+      // tenant-sql: scoped (conditions include s.workspace_id = $2)
       rows = await queryRows(
         `SELECT ${listSelect}
         FROM screenshots s

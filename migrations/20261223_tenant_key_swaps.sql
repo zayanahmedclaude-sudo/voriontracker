@@ -1,6 +1,9 @@
 -- Phase 7.1 / M4b: retire the old global keys in favour of the per-workspace
 -- keys built by 20261221.
 --
+-- APPLY AFTER 20261213_runtime_schema.sql: 13 (re)creates the old global
+-- blocked_*_scope_*_key indexes with IF NOT EXISTS, so running 13 after this
+-- file would bring the global keys back.
 -- APPLY ONLY AFTER the 7.1 code is deployed: every ON CONFLICT on these tables
 -- must already name the new key, e.g. ON CONFLICT (workspace_id, device_id).
 -- Applying this first breaks heartbeat, disclosure, device events, schedule

@@ -1,4 +1,5 @@
 import { NextRequest } from 'next/server';
+import { getPlatformRuntime } from '@/lib/platform-runtime';
 import { ok, requireAuth } from '@/lib/api';
 import { liveAnnouncementsFor } from '@/lib/platform/announcements';
 import { DEFAULT_WORKSPACE_ID } from '@/lib/platform/tenants';
@@ -15,7 +16,8 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
   if ('status' in user) return user;
   const ws = String((user as { ws?: string }).ws || DEFAULT_WORKSPACE_ID);
   try {
-    return ok({ announcements: await liveAnnouncementsFor(ws) });
+    const [announcements, platform] = await Promise.all([liveAnnouncementsFor(ws), getPlatformRuntime().catch(() => null)]);
+    return ok({ announcements, maintenance: platform?.maintenance.on ? platform.maintenance : null });
   } catch {
     return ok({ announcements: [] });
   }

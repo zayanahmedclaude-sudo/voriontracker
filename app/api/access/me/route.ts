@@ -2,7 +2,7 @@ import { NextRequest } from 'next/server';
 import { err, ok, requireAuth } from '@/lib/api';
 import { getAccess, isMissingSchema } from '@/lib/access';
 import { getSettings } from '@/lib/settings';
-import { queryRows } from '@/lib/db';
+import { queryRows, wsId } from '@/lib/db';
 import { tenantRoute } from '@/lib/tenant-context';
 
 export const dynamic = 'force-dynamic';
@@ -17,7 +17,7 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
     let pendingRequests = 0;
     if (access.role === 'superadmin' && settings.migrated) {
       try {
-        const rows = await queryRows(`SELECT count(*)::int AS n FROM public.access_requests WHERE status = 'pending'`);
+        const rows = await queryRows(`SELECT count(*)::int AS n FROM public.access_requests WHERE status = 'pending' AND workspace_id = $1`, [wsId()]);
         pendingRequests = rows[0]?.n || 0;
       } catch (e) { if (!isMissingSchema(e)) throw e; }
     }
@@ -26,16 +26,16 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
     if (access.role === 'superadmin' || (access.permissions.requests || '').includes('r')) {
       try {
         // Data export/erasure requests are answered in Privacy & compliance, not Timesheets.
-        const rows = await queryRows(`SELECT count(*)::int AS n FROM public.employee_requests WHERE status = 'pending' AND employee_id <> $1 AND kind NOT IN ('data_export', 'data_erasure')`, [user.sub]);
+        const rows = await queryRows(`SELECT count(*)::int AS n FROM public.employee_requests WHERE status = 'pending' AND employee_id <> $1 AND kind NOT IN ('data_export', 'data_erasure') AND workspace_id = $2`, [user.sub, wsId()]);
         pendingEmployeeRequests = rows[0]?.n || 0;
       } catch (e) { if (!isMissingSchema(e)) throw e; }
     }
-    const unread = await queryRows(`SELECT count(*)::int AS n FROM public.alerts WHERE employee_id = $1 AND NOT COALESCE(is_read, false)`, [user.sub]).catch(() => [{ n: 0 }]);
+    const unread = await queryRows(`SELECT count(*)::int AS n FROM public.alerts WHERE employee_id = $1 AND workspace_id = $2 AND NOT COALESCE(is_read, false)`, [user.sub, wsId()]).catch(() => [{ n: 0 }]);
     // The person's own zone (confirmed, else detected by the desktop app) and display choice.
     const [me] = await queryRows(
       `SELECT p.time_zone, p.detected_time_zone, p.time_display, d.time_zone AS team_time_zone
-         FROM public.profiles p LEFT JOIN departments d ON d.id = p.department_id WHERE p.id = $1`,
-      [user.sub],
+         FROM public.profiles p LEFT JOIN departments d ON d.id = p.department_id WHERE p.id = $1 AND p.workspace_id = $2`,
+      [user.sub, wsId()],
     ).catch(() => [] as any[]);
     return ok({
       ...access,

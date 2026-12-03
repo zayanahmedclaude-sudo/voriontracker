@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server';
 import { err, ok, requireAuth } from '@/lib/api';
-import { queryRows } from '@/lib/db';
+import { queryRows, wsId } from '@/lib/db';
 import { isMissingSchema } from '@/lib/access';
 import { isIsoDate } from '@/lib/portal';
 import { addDays, currentShiftDate } from '@/lib/shifts';
@@ -37,7 +37,7 @@ async function clientLink(body: any): Promise<{ id: string | null; name: string 
   if (body?.clientId === undefined) return undefined;
   const id = String(body.clientId ?? '').trim();
   if (!id) return { id: null, name: null };
-  const [c] = await queryRows(`SELECT id::text, name FROM clients WHERE id::text = $1`, [id]);
+  const [c] = await queryRows(`SELECT id::text, name FROM clients WHERE id::text = $1 AND workspace_id = $2`, [id, wsId()]);
   return c ? { id: c.id, name: c.name } : 'Client not found';
 }
 
@@ -57,8 +57,8 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
     let tasks: any[] = [];
     try {
       [projects, tasks] = await Promise.all([
-        queryRows(`SELECT id::text, name, client_name, ${(await hasClientLink()) ? 'client_id::text' : 'NULL::text'} AS client_id, code, match_apps, member_ids::text[] AS member_ids, created_at FROM projects WHERE NOT archived ORDER BY created_at`),
-        queryRows(`SELECT id::text, project_id::text, code, name, match_apps FROM project_tasks ORDER BY created_at`),
+        queryRows(`SELECT id::text, name, client_name, ${(await hasClientLink()) ? 'client_id::text' : 'NULL::text'} AS client_id, code, match_apps, member_ids::text[] AS member_ids, created_at FROM projects WHERE workspace_id = $1 AND NOT archived ORDER BY created_at`, [wsId()]),
+        queryRows(`SELECT id::text, project_id::text, code, name, match_apps FROM project_tasks WHERE workspace_id = $1 ORDER BY created_at`, [wsId()]),
       ]);
     } catch (e) {
       if (isMissingSchema(e)) return ok({ migrated: false, projects: [], topApps: [], people: [], start, end, can: { c: cc, u: cu, d: cd } });
@@ -70,7 +70,7 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
     }));
     const [{ result, topApps }, people] = await Promise.all([projectTime(rules, start, end), trackedPeople()]);
     const names = new Map(people.map((p) => [p.id, p.name]));
-    const clients = await queryRows(`SELECT id::text, name FROM clients WHERE status <> 'archived' ORDER BY lower(name)`).catch(() => [] as any[]);
+    const clients = await queryRows(`SELECT id::text, name FROM clients WHERE workspace_id = $1 AND status <> 'archived' ORDER BY lower(name)`, [wsId()]).catch(() => [] as any[]);
     return ok({
       migrated: true, start, end, today, can: { c: cc, u: cu, d: cd }, topApps, clients,
       people: people.map((p) => ({ id: p.id, name: p.name })),
@@ -101,8 +101,9 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
       const name = text(body?.task?.name, 120);
       if (!name) return err('Name the task', 400);
       const [row] = await queryRows(
-        `INSERT INTO project_tasks (project_id, code, name, match_apps) SELECT id, $2, $3, $4 FROM projects WHERE id::text = $1 RETURNING id`,
-        [String(body.projectId), text(body.task.code, 30), name, list(body.task.apps)],
+        `INSERT INTO project_tasks (project_id, code, name, match_apps, workspace_id)
+         SELECT id, $2, $3, $4, workspace_id FROM projects WHERE id::text = $1 AND workspace_id = $5 RETURNING id`,
+        [String(body.projectId), text(body.task.code, 30), name, list(body.task.apps), wsId()],
       );
       if (!row) return err('Project not found', 404);
       return ok({ id: row.id }, 201);
@@ -116,10 +117,10 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
     const link = (await hasClientLink()) ? await clientLink(body) : undefined;
     if (typeof link === 'string') return err(link, 400);
     const [row] = await queryRows(
-      `INSERT INTO projects (name, client_name, code, match_apps, member_ids, created_by) VALUES ($1, $2, $3, $4, $5::uuid[], $6) RETURNING id`,
-      [name, link ? link.name : text(body?.clientName, 120), text(body?.code, 30), apps, members, user.sub],
+      `INSERT INTO projects (name, client_name, code, match_apps, member_ids, created_by, workspace_id) VALUES ($1, $2, $3, $4, $5::uuid[], $6, $7) RETURNING id`,
+      [name, link ? link.name : text(body?.clientName, 120), text(body?.code, 30), apps, members, user.sub, wsId()],
     );
-    if (link?.id) await queryRows(`UPDATE projects SET client_id = $2 WHERE id = $1`, [row.id, link.id]);
+    if (link?.id) await queryRows(`UPDATE projects SET client_id = $2 WHERE id = $1 AND workspace_id = $3`, [row.id, link.id, wsId()]);
     return ok({ id: row.id }, 201);
   } catch (e) {
     if (isMissingSchema(e)) return err(WORKFORCE_MIGRATION_NEEDED, 503);
@@ -134,16 +135,16 @@ export const PATCH = tenantRoute(async function PATCH(req: NextRequest) {
   if (!(await canDo(user.sub, user.role, 'projects', 'u'))) return err('Your role can’t change projects', 403);
   const body = await req.json().catch(() => ({}));
   try {
-    const [p] = await queryRows(`SELECT * FROM projects WHERE id::text = $1`, [String(body?.id ?? '')]);
+    const [p] = await queryRows(`SELECT * FROM projects WHERE id::text = $1 AND workspace_id = $2`, [String(body?.id ?? ''), wsId()]);
     if (!p) return err('Project not found', 404);
     const tracked = new Set((await trackedPeople()).map((x) => x.id));
     const apps = body?.apps !== undefined ? list(body.apps) : p.match_apps;
     if (!apps.length) return err('Keep at least one app or keyword', 400);
     const link = (await hasClientLink()) ? await clientLink(body) : undefined;
     if (typeof link === 'string') return err(link, 400);
-    if (link) await queryRows(`UPDATE projects SET client_id = $2 WHERE id = $1`, [p.id, link.id]);
+    if (link) await queryRows(`UPDATE projects SET client_id = $2 WHERE id = $1 AND workspace_id = $3`, [p.id, link.id, wsId()]);
     await queryRows(
-      `UPDATE projects SET name = $2, client_name = $3, code = $4, match_apps = $5, member_ids = $6::uuid[], archived = $7 WHERE id = $1`,
+      `UPDATE projects SET name = $2, client_name = $3, code = $4, match_apps = $5, member_ids = $6::uuid[], archived = $7 WHERE id = $1 AND workspace_id = $8`,
       [
         p.id,
         body?.name !== undefined ? text(body.name, 120) || p.name : p.name,
@@ -152,6 +153,7 @@ export const PATCH = tenantRoute(async function PATCH(req: NextRequest) {
         apps,
         body?.memberIds !== undefined ? list(body.memberIds, 500).filter((id) => tracked.has(id)) : p.member_ids,
         body?.archived !== undefined ? !!body.archived : p.archived,
+        wsId(),
       ],
     );
     return ok({ ok: true });
@@ -169,8 +171,8 @@ export const DELETE = tenantRoute(async function DELETE(req: NextRequest) {
   const body = await req.json().catch(() => ({}));
   try {
     const rows = body?.taskId
-      ? await queryRows(`DELETE FROM project_tasks WHERE id::text = $1 RETURNING id`, [String(body.taskId)])
-      : await queryRows(`DELETE FROM projects WHERE id::text = $1 RETURNING id`, [String(body?.id ?? '')]);
+      ? await queryRows(`DELETE FROM project_tasks WHERE id::text = $1 AND workspace_id = $2 RETURNING id`, [String(body.taskId), wsId()])
+      : await queryRows(`DELETE FROM projects WHERE id::text = $1 AND workspace_id = $2 RETURNING id`, [String(body?.id ?? ''), wsId()]);
     if (!rows.length) return err('Not found', 404);
     return ok({ ok: true });
   } catch (e) {

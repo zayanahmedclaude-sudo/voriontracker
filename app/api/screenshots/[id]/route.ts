@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server';
 import { cachedOk, err, requireAuth } from '@/lib/api';
-import { getExistingColumns, queryRows } from '@/lib/db';
+import { getExistingColumns, queryRows, wsId } from '@/lib/db';
 import { canMonitorAll, normalizeRole } from '@/lib/roles';
 import { tenantRoute } from '@/lib/tenant-context';
 
@@ -26,8 +26,8 @@ export const GET = tenantRoute(async function GET(req: NextRequest, { params }: 
     ? `(${screenshotUrlExpression} IS NULL OR s.storage_expired_at IS NOT NULL)`
     : `(${screenshotUrlExpression} IS NULL)`;
 
-  const conditions = ['s.id = $1'];
-  const values: any[] = [id];
+  const conditions = ['s.id = $1', 's.workspace_id = $2'];
+  const values: any[] = [id, wsId()];
   if (role === 'employee') {
     values.push(user.sub);
     conditions.push(`s.employee_id = $${values.length}`);
@@ -43,6 +43,7 @@ export const GET = tenantRoute(async function GET(req: NextRequest, { params }: 
     return err('Forbidden', 403);
   }
 
+  // tenant-sql: scoped (conditions include s.workspace_id = $2)
   const rows = await queryRows(
     `SELECT s.id, ${screenshotUrlExpression} AS file_url, ${storageExpiredExpression} AS "storageExpired"
      FROM screenshots s

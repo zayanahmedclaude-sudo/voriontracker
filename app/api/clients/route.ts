@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server';
 import { err, ok, requireAuth } from '@/lib/api';
-import { queryRows, withTransaction } from '@/lib/db';
+import { queryRows, withTransaction, wsId } from '@/lib/db';
 import { isMissingSchema } from '@/lib/access';
 import { isIsoDate } from '@/lib/portal';
 import { addDays, currentShiftDate, weekStartDate } from '@/lib/shifts';
@@ -53,11 +53,11 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
       clientTime(clients.filter((c) => c.status !== 'archived'), start, end),
       queryRows(`SELECT i.id::text, i.number, i.client_id::text, c.name AS client_name, i.period_start::text, i.period_end::text, i.minutes,
                         i.rate::float8 AS rate, i.amount::float8 AS amount, i.currency, i.basis, i.status, i.created_at
-                   FROM client_invoices i JOIN clients c ON c.id = i.client_id ORDER BY i.created_at DESC LIMIT 200`),
+                   FROM client_invoices i JOIN clients c ON c.id = i.client_id WHERE i.workspace_id = $1 ORDER BY i.created_at DESC LIMIT 200`, [wsId()]),
       assignablePeople(),
       // Portal users can only be people with the "client" role.
       queryRows(`SELECT p.id::text, COALESCE(p.full_name, p.email) AS name, p.email FROM public.profiles p
-                  WHERE p.role = 'client' AND COALESCE(p.account_status, 'active') = 'active' ORDER BY 2`),
+                  WHERE p.role = 'client' AND COALESCE(p.account_status, 'active') = 'active' AND p.workspace_id = $1 ORDER BY 2`, [wsId()]),
     ]);
     return ok({
       migrated: true, start, end, today, can,
@@ -101,9 +101,9 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
   try {
     const id = await withTransaction(async (db) => {
       const { rows: [row] } = await db.query(
-        `INSERT INTO clients (name, contacts, time_zone, bill_rate, currency, bill_basis, created_by)
-         VALUES ($1, $2::jsonb, $3, $4, $5, $6, $7) RETURNING id::text`,
-        [name, JSON.stringify(cleanContacts(body?.contacts)), hours.timeZone, rate, currency, body?.basis === 'projects' ? 'projects' : 'tracked', user.sub],
+        `INSERT INTO clients (workspace_id, name, contacts, time_zone, bill_rate, currency, bill_basis, created_by)
+         VALUES ($8, $1, $2::jsonb, $3, $4, $5, $6, $7) RETURNING id::text`,
+        [name, JSON.stringify(cleanContacts(body?.contacts)), hours.timeZone, rate, currency, body?.basis === 'projects' ? 'projects' : 'tracked', user.sub, wsId()],
       );
       // The first hours apply to every past day too.
       await db.query(
@@ -130,7 +130,7 @@ export const PATCH = tenantRoute(async function PATCH(req: NextRequest) {
   if (!(await canDo(user.sub, user.role, 'clients', 'u'))) return err('Your role can’t change clients', 403);
   const body = await req.json().catch(() => ({}));
   try {
-    const [c] = await queryRows(`SELECT id::text, name, time_zone FROM clients WHERE id::text = $1`, [String(body?.id ?? '')]);
+    const [c] = await queryRows(`SELECT id::text, name, time_zone FROM clients WHERE id::text = $1 AND workspace_id = $2`, [String(body?.id ?? ''), wsId()]);
     if (!c) return err('Client not found', 404);
 
     const sets: string[] = [];
@@ -156,6 +156,7 @@ export const PATCH = tenantRoute(async function PATCH(req: NextRequest) {
     const users: string[] | null = Array.isArray(body?.users) ? body.users.slice(0, 100).map(String) : null;
 
     await withTransaction(async (db) => {
+      // tenant-sql: scoped (c.id was looked up in this workspace above)
       if (sets.length) await db.query(`UPDATE clients SET ${sets.join(', ')}, updated_at = NOW() WHERE id = $1`, vals);
       const zone = hours?.timeZone || c.time_zone;
       const today = clientToday(zone);
@@ -170,14 +171,14 @@ export const PATCH = tenantRoute(async function PATCH(req: NextRequest) {
       }
       if (members) {
         const ids = members.map((m) => m.employeeId);
-        await db.query(`DELETE FROM client_members WHERE client_id = $1 AND NOT (employee_id::text = ANY($2::text[]))`, [c.id, ids]);
+        await db.query(`DELETE FROM client_members WHERE client_id = $1 AND workspace_id = $3 AND NOT (employee_id::text = ANY($2::text[]))`, [c.id, ids, wsId()]);
         const followers = members.filter((m) => m.follow).map((m) => m.employeeId);
         if (followers.length) {
           const { rows: clash } = await db.query(
             `SELECT COALESCE(p.full_name, p.email) AS person, c.name AS client FROM client_members m
                JOIN clients c ON c.id = m.client_id JOIN public.profiles p ON p.id = m.employee_id
-              WHERE m.follow_hours AND m.client_id <> $1 AND m.employee_id::text = ANY($2::text[]) LIMIT 1`,
-            [c.id, followers],
+              WHERE m.follow_hours AND m.client_id <> $1 AND m.employee_id::text = ANY($2::text[]) AND c.workspace_id = $3 LIMIT 1`,
+            [c.id, followers, wsId()],
           );
           if (clash[0]) throw new Refused(`${clash[0].person} already follows ${clash[0].client}’s hours. Turn that off first.`, 409);
         }
@@ -193,16 +194,16 @@ export const PATCH = tenantRoute(async function PATCH(req: NextRequest) {
         }
       }
       if (users) {
-        const { rows: valid } = await db.query(`SELECT id::text FROM public.profiles WHERE role = 'client' AND id::text = ANY($1::text[])`, [users]);
+        const { rows: valid } = await db.query(`SELECT id::text FROM public.profiles WHERE role = 'client' AND id::text = ANY($1::text[]) AND workspace_id = $2`, [users, wsId()]);
         const ok = valid.map((r: any) => r.id);
         const { rows: clash } = await db.query(
           `SELECT COALESCE(p.full_name, p.email) AS person, c.name AS client FROM client_users u
              JOIN clients c ON c.id = u.client_id JOIN public.profiles p ON p.id = u.user_id
-            WHERE u.client_id <> $1 AND u.user_id::text = ANY($2::text[]) LIMIT 1`,
-          [c.id, ok],
+            WHERE u.client_id <> $1 AND u.user_id::text = ANY($2::text[]) AND c.workspace_id = $3 LIMIT 1`,
+          [c.id, ok, wsId()],
         );
         if (clash[0]) throw new Refused(`${clash[0].person} already has portal access to ${clash[0].client}. Remove them there first.`, 409);
-        await db.query(`DELETE FROM client_users WHERE client_id = $1 AND NOT (user_id::text = ANY($2::text[]))`, [c.id, ok]);
+        await db.query(`DELETE FROM client_users WHERE client_id = $1 AND workspace_id = $3 AND NOT (user_id::text = ANY($2::text[]))`, [c.id, ok, wsId()]);
         for (const id of ok) {
           await db.query(
             `INSERT INTO client_users (workspace_id, user_id, client_id, created_by) SELECT workspace_id, $2::uuid, id, $3 FROM clients WHERE id = $1
@@ -228,9 +229,9 @@ export const DELETE = tenantRoute(async function DELETE(req: NextRequest) {
   if (!(await canDo(user.sub, user.role, 'clients', 'd'))) return err('Your role can’t delete clients', 403);
   const body = await req.json().catch(() => ({}));
   try {
-    const [inv] = await queryRows(`SELECT count(*)::int AS n FROM client_invoices WHERE client_id::text = $1`, [String(body?.id ?? '')]);
+    const [inv] = await queryRows(`SELECT count(*)::int AS n FROM client_invoices WHERE client_id::text = $1 AND workspace_id = $2`, [String(body?.id ?? ''), wsId()]);
     if (inv?.n) return err('This client has invoices. Archive it instead so the invoices are kept.', 409);
-    const rows = await queryRows(`DELETE FROM clients WHERE id::text = $1 RETURNING id`, [String(body?.id ?? '')]);
+    const rows = await queryRows(`DELETE FROM clients WHERE id::text = $1 AND workspace_id = $2 RETURNING id`, [String(body?.id ?? ''), wsId()]);
     if (!rows.length) return err('Client not found', 404);
     return ok({ ok: true });
   } catch (e) {

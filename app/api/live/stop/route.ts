@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server';
-import { sql } from '@/lib/db';
+import { sql, wsId } from '@/lib/db';
 import { requireAuth, err, ok } from '@/lib/api';
 import { getLiveKitRoomName, getLiveKitRoomService } from '@/lib/livekit';
 import { tenantRoute } from '@/lib/tenant-context';
@@ -17,6 +17,7 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
     SELECT id, employee_id
     FROM attendance
     WHERE id = ${sessionId}
+      AND workspace_id = ${wsId()}
       AND employee_id = ${user.sub}
     LIMIT 1
   `;

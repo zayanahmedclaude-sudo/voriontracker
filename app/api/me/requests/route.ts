@@ -1,13 +1,12 @@
 import { NextRequest } from 'next/server';
 import { err, ok, requireAuth } from '@/lib/api';
-import { queryRows } from '@/lib/db';
+import { queryRows, wsId } from '@/lib/db';
 import { isMissingSchema } from '@/lib/access';
 import { notifyIntegrations } from '@/lib/integrations';
 import { addDays } from '@/lib/shifts';
 import { AGENT_TRACKED_ROLES } from '@/lib/roles';
 import { PORTAL_MIGRATION_NEEDED, isIsoDate, isPortalRole, todayShiftDate } from '@/lib/portal';
 import { COMPLIANCE_MIGRATION_NEEDED, loadRetention } from '@/lib/compliance';
-import { DEFAULT_WORKSPACE_ID } from '@/lib/workforce-jobs';
 import { tenantRoute } from '@/lib/tenant-context';
 
 export const dynamic = 'force-dynamic';
@@ -35,11 +34,11 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
   try {
     const rows = await queryRows(
       `SELECT r.*, r.work_date::text AS work_date, sp.full_name AS swap_with_name
-       FROM employee_requests r LEFT JOIN public.profiles sp ON sp.id = r.swap_with
-       WHERE r.employee_id = $1 AND r.created_at > NOW() - INTERVAL '120 days' ORDER BY r.created_at DESC`,
-      [user.sub],
+       FROM employee_requests r LEFT JOIN public.profiles sp ON sp.id = r.swap_with AND sp.workspace_id = r.workspace_id
+       WHERE r.workspace_id = $2 AND r.employee_id = $1 AND r.created_at > NOW() - INTERVAL '120 days' ORDER BY r.created_at DESC`,
+      [user.sub, wsId()],
     );
-    const retention = await loadRetention(DEFAULT_WORKSPACE_ID).catch(() => null);
+    const retention = await loadRetention(wsId()).catch(() => null);
     return ok({ migrated: true, rows, retention: retention?.settings ?? null, dataRequests: !!retention?.migrated });
   } catch (e) {
     if (isMissingSchema(e)) return ok({ migrated: false, rows: [] });
@@ -68,25 +67,26 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
       if (!HHMM.test(start) || !HHMM.test(end)) return err('Use 24-hour times like 16:00 and 01:30', 400);
       if (!reason) return err('Add a short reason', 400);
       [row] = await queryRows(
-        `INSERT INTO employee_requests (employee_id, kind, work_date, requested_start, requested_end, reason)
-         VALUES ($1, 'timesheet_correction', $2, $3, $4, $5)
+        `INSERT INTO employee_requests (employee_id, kind, work_date, requested_start, requested_end, reason, workspace_id)
+         VALUES ($1, 'timesheet_correction', $2, $3, $4, $5, $6)
          ON CONFLICT (employee_id, work_date) WHERE status = 'pending' AND kind = 'timesheet_correction'
          DO UPDATE SET requested_start = EXCLUDED.requested_start, requested_end = EXCLUDED.requested_end, reason = EXCLUDED.reason
          RETURNING id, status`,
-        [user.sub, workDate, start, end, reason],
+        [user.sub, workDate, start, end, reason, wsId()],
       );
       summary = `asked to correct ${workDate}: ${start}–${end}`;
     } else if (kind === 'screenshot_delete') {
       const id = clean(body?.screenshotId, 64);
+      // tenant-sql: scoped (only the caller's own screenshot; screenshots.workspace_id arrives with 20261219)
       const [shot] = await queryRows(`SELECT id, captured_at FROM screenshots WHERE id::text = $1 AND employee_id = $2`, [id, user.sub]);
       if (!shot) return err('Screenshot not found', 404);
       [row] = await queryRows(
-        `INSERT INTO employee_requests (employee_id, kind, screenshot_id, screenshot_captured_at, reason)
-         VALUES ($1, 'screenshot_delete', $2, $3, $4)
+        `INSERT INTO employee_requests (employee_id, kind, screenshot_id, screenshot_captured_at, reason, workspace_id)
+         VALUES ($1, 'screenshot_delete', $2, $3, $4, $5)
          ON CONFLICT (screenshot_id) WHERE status = 'pending' AND kind = 'screenshot_delete'
          DO UPDATE SET reason = EXCLUDED.reason
          RETURNING id, status`,
-        [user.sub, shot.id, shot.captured_at, reason],
+        [user.sub, shot.id, shot.captured_at, reason, wsId()],
       );
       summary = 'asked to delete a screenshot';
     } else if (kind === 'score_dispute') {
@@ -94,12 +94,12 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
       if (!subject) return err('Say what you’re disputing', 400);
       if (!reason) return err('Tell us what’s wrong', 400);
       [row] = await queryRows(
-        `INSERT INTO employee_requests (employee_id, kind, subject, reason)
-         VALUES ($1, 'score_dispute', $2, $3)
+        `INSERT INTO employee_requests (employee_id, kind, subject, reason, workspace_id)
+         VALUES ($1, 'score_dispute', $2, $3, $4)
          ON CONFLICT (employee_id, subject) WHERE status = 'pending' AND kind = 'score_dispute'
          DO UPDATE SET reason = EXCLUDED.reason
          RETURNING id, status`,
-        [user.sub, subject, reason],
+        [user.sub, subject, reason, wsId()],
       );
       summary = `disputed: ${subject}`;
     } else if (kind === 'leave' || kind === 'shift_swap') {
@@ -113,31 +113,31 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
         swapWith = clean(body?.swapWith, 64);
         if (!swapWith || swapWith === user.sub) return err('Pick a colleague to swap with', 400);
         const [mate] = await queryRows(
-          `SELECT id, full_name FROM public.profiles WHERE id::text = $1 AND COALESCE(account_status, 'active') = 'active' AND role = ANY($2::text[])`,
-          [swapWith, AGENT_TRACKED_ROLES],
+          `SELECT id, full_name FROM public.profiles WHERE id::text = $1 AND workspace_id = $3 AND COALESCE(account_status, 'active') = 'active' AND role = ANY($2::text[])`,
+          [swapWith, AGENT_TRACKED_ROLES, wsId()],
         );
         if (!mate) return err('That colleague can’t take shifts', 400);
         swapName = mate.full_name;
       }
       [row] = await queryRows(
-        `INSERT INTO employee_requests (employee_id, kind, work_date, swap_with, reason)
-         VALUES ($1, $2, $3, $4, $5)
+        `INSERT INTO employee_requests (employee_id, kind, work_date, swap_with, reason, workspace_id)
+         VALUES ($1, $2, $3, $4, $5, $6)
          ON CONFLICT (employee_id, work_date) WHERE status = 'pending' AND kind IN ('leave', 'shift_swap')
          DO UPDATE SET kind = EXCLUDED.kind, swap_with = EXCLUDED.swap_with, reason = EXCLUDED.reason
          RETURNING id, status`,
-        [user.sub, kind, workDate, swapWith, reason],
+        [user.sub, kind, workDate, swapWith, reason, wsId()],
       );
       summary = kind === 'leave' ? `asked for leave on ${workDate}` : `asked to swap ${workDate} with ${swapName}`;
     } else if (kind === 'data_export' || kind === 'data_erasure') {
       // No day involved. One open request of each kind: asking again returns the open one.
       const [open] = await queryRows(
-        `SELECT id, status FROM employee_requests WHERE employee_id = $1 AND kind = $2 AND status = 'pending' LIMIT 1`,
-        [user.sub, kind],
+        `SELECT id, status FROM employee_requests WHERE workspace_id = $3 AND employee_id = $1 AND kind = $2 AND status = 'pending' LIMIT 1`,
+        [user.sub, kind, wsId()],
       );
       if (open) return ok({ id: open.id, status: open.status, alreadyPending: true });
       [row] = await queryRows(
-        `INSERT INTO employee_requests (employee_id, kind, reason) VALUES ($1, $2, $3) RETURNING id, status`,
-        [user.sub, kind, reason],
+        `INSERT INTO employee_requests (employee_id, kind, reason, workspace_id) VALUES ($1, $2, $3, $4) RETURNING id, status`,
+        [user.sub, kind, reason, wsId()],
       );
       summary = kind === 'data_export' ? 'asked for a copy of their data' : 'asked to delete their monitoring data';
       notifyIntegrations('employee_request', `${user.name || 'An employee'} ${summary}. Answer it in Shiftora → Privacy & compliance → Data requests.`);
@@ -166,8 +166,8 @@ export const PATCH = tenantRoute(async function PATCH(req: NextRequest) {
   if (!body?.cancel) return err('Nothing to change', 400);
   try {
     const rows = await queryRows(
-      `UPDATE employee_requests SET status = 'cancelled', decided_at = NOW() WHERE id::text = $1 AND employee_id = $2 AND status = 'pending' RETURNING id`,
-      [clean(body?.id, 64), user.sub],
+      `UPDATE employee_requests SET status = 'cancelled', decided_at = NOW() WHERE id::text = $1 AND employee_id = $2 AND workspace_id = $3 AND status = 'pending' RETURNING id`,
+      [clean(body?.id, 64), user.sub, wsId()],
     );
     if (!rows.length) return err('That request is no longer pending', 409);
     return ok({ ok: true });

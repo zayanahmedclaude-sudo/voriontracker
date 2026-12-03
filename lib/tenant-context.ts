@@ -20,6 +20,7 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { registerWorkspaceResolver } from './shifts';
+import { registerSocketWorkspaceResolver } from './socket';
 
 /**
  * The single workspace that exists today. Same value as DEFAULT_WORKSPACE_ID in
@@ -82,6 +83,16 @@ export function bindWorkspace(workspaceId: string): void {
 }
 
 /**
+ * The workspace this request/job is bound to, or null when nothing is bound
+ * (not signed in yet, platform console, cross-workspace job loops). Unlike
+ * currentWorkspaceId() there is no default-workspace fallback: lib/db.ts uses
+ * it to decide whether a query runs under row-level security (Phase 7.2).
+ */
+export function boundWorkspaceId(): string | null {
+  return storage.getStore()?.workspaceId || null;
+}
+
+/**
  * Dev-only: true when a tenant context is set. Use it in development guards
  * (e.g. warn when a tenant query runs without a context). Do not branch
  * production behaviour on it.
@@ -93,3 +104,5 @@ export function hasTenantContext(): boolean {
 // lib/shifts.ts can't import this module (it also runs in the browser), so it
 // asks us for the workspace through a registered resolver.
 registerWorkspaceResolver(currentWorkspaceId);
+// lib/socket.ts (also browser-safe) emits into the caller's workspace rooms.
+registerSocketWorkspaceResolver(currentWorkspaceId);

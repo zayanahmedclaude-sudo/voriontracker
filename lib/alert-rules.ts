@@ -7,9 +7,8 @@
 // Table alert_rules comes from migrations/20261212_insights.sql. A missing row
 // means the rule is on, and before the migration every rule counts as on.
 
-import { sql } from './db';
+import { sql, wsId } from './db';
 import { isMissingSchema } from './access';
-import { DEFAULT_WORKSPACE_ID } from './workforce-jobs';
 import { workspaceTimeZone } from './shifts';
 import { notifyIntegrations } from './integrations';
 import { emitWorkspaceEvent } from './webhooks';
@@ -35,23 +34,27 @@ export const ruleForEvent = (eventType: string) => RULE_BY_EVENT.get(eventType) 
 export const isRuleKey = (key: string) => RULES.some((r) => r.key === key);
 
 const CACHE_MS = 30_000;
-let cache: { at: number; migrated: boolean; off: Set<string> } | null = null;
+// Per workspace: each company switches its own rules.
+const cacheByWorkspace = new Map<string, { at: number; migrated: boolean; off: Set<string> }>();
 
-export function invalidateAlertRules() { cache = null; }
+export function invalidateAlertRules() { cacheByWorkspace.delete(wsId()); }
 
 /** Every rule with its on/off state. `migrated` is false until 20261212_insights.sql is applied (then all are on). */
 export async function getAlertRules(): Promise<{ migrated: boolean; rules: Array<{ key: string; label: string; description: string; enabled: boolean }> }> {
+  const ws = wsId();
+  let cache = cacheByWorkspace.get(ws) || null;
   if (!cache || Date.now() - cache.at > CACHE_MS) {
     let migrated = true;
     const off = new Set<string>();
     try {
-      const rows = await sql`SELECT rule_key, enabled FROM alert_rules WHERE workspace_id = ${DEFAULT_WORKSPACE_ID}`;
+      const rows = await sql`SELECT rule_key, enabled FROM alert_rules WHERE workspace_id = ${ws}`;
       for (const r of rows || []) if (r.enabled === false) off.add(String(r.rule_key));
     } catch (e) {
       if (isMissingSchema(e)) migrated = false;
       else console.warn('[alert-rules] read failed, treating all rules as on:', (e as Error)?.message || e);
     }
     cache = { at: Date.now(), migrated, off };
+    cacheByWorkspace.set(ws, cache);
   }
   const { migrated, off } = cache;
   return { migrated, rules: RULES.map((r) => ({ key: r.key, label: r.label, description: r.description, enabled: !off.has(r.key) })) };
@@ -97,6 +100,7 @@ export function announceIncidentIfNew(input: {
       const [row] = await sql`
         SELECT COUNT(*)::int AS n FROM security_events
         WHERE type = ${input.eventType}
+          AND workspace_id = ${wsId()}
           AND (created_at AT TIME ZONE ${tz})::date = (${createdAt}::timestamptz AT TIME ZONE ${tz})::date
           AND (
             (${employeeId}::text IS NOT NULL AND employee_id::text = ${employeeId}::text)
@@ -117,7 +121,7 @@ export function announceIncidentIfNew(input: {
         employeeName: input.employeeName || null,
         computerName,
         openedAt: createdAt,
-      }, DEFAULT_WORKSPACE_ID);
+      }, wsId());
     } catch (e) {
       console.warn('[alert-rules] incident notification skipped:', (e as Error)?.message || e);
     }

@@ -1,6 +1,8 @@
 import { timingSafeEqual } from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { runScreenshotRetention } from '@/lib/screenshot-retention';
+import { jobWorkspaces } from '@/lib/workforce-jobs';
+import { runWithWorkspace } from '@/lib/tenant-context';
 import { tenantRoute } from '@/lib/tenant-context';
 
 // Screenshot retention stays with this cron (see lib/retention.ts for the split).
@@ -36,8 +38,12 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
   const dryRun = req.nextUrl.searchParams.get('dryRun') === 'true';
 
   try {
-    const result = await runScreenshotRetention({ dryRun });
-    return json(result);
+    // One pass per company: each uses its own retention period and legal holds.
+    const results: Record<string, unknown> = {};
+    for (const workspaceId of await jobWorkspaces()) {
+      results[workspaceId] = await runWithWorkspace(workspaceId, () => runScreenshotRetention({ dryRun, workspaceId }));
+    }
+    return json({ success: true, workspaces: results });
   } catch (error: any) {
     console.error('[cron:screenshot-retention] failed', {
       category: error?.code || error?.name || 'unknown',

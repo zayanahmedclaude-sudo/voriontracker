@@ -12,7 +12,7 @@ type Settings = {
   product_name: string; support_email: string | null; default_region: string; default_plan: string | null;
   signup_enabled: boolean; approve_new_workspaces: boolean; require_work_email: boolean; blocked_email_domains: string[];
   trial_days: number; maintenance_mode: boolean; maintenance_message: string; staff_ip_allow: string[];
-  min_agent_version: string | null; updated_at: string; updated_by_name: string | null;
+  min_agent_version: string | null; stable_agent_version: string | null; updated_at: string; updated_by_name: string | null;
 };
 type Signup = { id: string; company_name: string; owner_name: string; owner_email: string; seats_requested: number | null; region: string | null; created_at: string };
 type Data = { settings: Settings; signups: Signup[]; plans: string[]; canEdit: boolean; yourIp: string | null };
@@ -33,7 +33,7 @@ export default function PlatformSettingsPage() {
     const s = d.settings;
     setDraft({
       product_name: s.product_name, support_email: s.support_email || '', default_region: s.default_region,
-      default_plan: s.default_plan || '', staff_ip_allow: s.staff_ip_allow.join('\n'), min_agent_version: s.min_agent_version || '',
+      default_plan: s.default_plan || '', staff_ip_allow: s.staff_ip_allow.join('\n'), min_agent_version: s.min_agent_version || '', stable_agent_version: s.stable_agent_version || '',
       blocked_email_domains: s.blocked_email_domains.join(', '), trial_days: String(s.trial_days), maintenance_message: s.maintenance_message,
     });
   };
@@ -67,6 +67,14 @@ export default function PlatformSettingsPage() {
     </div>
   );
 
+  const approve = async (g: Signup) => {
+    try {
+      const r = await pfetch<{ workspaceId: string; emailed: boolean }>(`/api/platform/signups/${g.id}`, { method: 'POST', json: { action: 'approve' } });
+      toast(`${g.company_name} is ready${r.emailed ? ' · owner emailed' : ''}`);
+      load();
+    } catch (e: any) { toast(e.message, 'warn'); load(); }
+  };
+
   const decline = (g: Signup) => modal({
     title: `Decline ${g.company_name}?`,
     body: <div className="fld"><label htmlFor="sd-n">Note (optional, kept in the platform audit)</label><input id="sd-n" className="in" name="note" /></div>,
@@ -93,6 +101,7 @@ export default function PlatformSettingsPage() {
             </select>
           </div>
           {input('min_agent_version', 'Minimum desktop app version', { placeholder: 'e.g. 1.2.0', className: 'in mono' })}
+          {input('stable_agent_version', 'Stable desktop app version (the Stable update ring gets releases up to this one; empty = every release)', { placeholder: 'e.g. 2.1.0', className: 'in mono' })}
         </div>
         <div className="fld">
           <label htmlFor="ps-ip">Staff console only from these IP ranges (one per line; empty = any network)</label>
@@ -100,15 +109,15 @@ export default function PlatformSettingsPage() {
             onChange={(e) => setDraft({ ...draft, staff_ip_allow: e.target.value })} />
           <Note>Your address right now: <span className="mono">{data.yourIp || 'unknown'}</span>. A list that leaves it out can’t be saved.</Note>
         </div>
-        <Note>The minimum app version is stored now; the desktop app starts enforcing it with the agent work (step 7.4).</Note>
-        {saveBtn(['product_name', 'support_email', 'default_region', 'default_plan', 'min_agent_version', 'staff_ip_allow'])}
+        <Note>Desktop apps older than the minimum version are asked to update and stop sending data until they do.</Note>
+        {saveBtn(['product_name', 'support_email', 'default_region', 'default_plan', 'min_agent_version', 'stable_agent_version', 'staff_ip_allow'])}
       </Card>
     );
   } else if (tab === 'Signup & trials') {
     body = (
       <>
         <Card pad>
-          {sw('signup_enabled', 'Anyone can sign up from the website', 'Available once each company’s data is kept separate (steps 7.1–7.2) and the signup page exists (7.5).', 0, true)}
+          {sw('signup_enabled', 'Anyone can sign up from the website', 'Shows “Start a free trial” on the sign-in page (/signup). Turn on only after migration 20261223, so each new company gets its own settings.', 0)}
           {sw('require_work_email', 'Require a work email address', undefined, 1)}
           {sw('approve_new_workspaces', 'Approve each new workspace by hand', undefined, 2)}
           <div className="row" style={line(3)}>
@@ -133,7 +142,7 @@ export default function PlatformSettingsPage() {
                   <div className="li" key={g.id}>
                     <span style={{ flex: '1 1 220px' }}><b style={{ fontWeight: 500 }}>{g.company_name}</b>
                       <span className="note" style={{ display: 'block' }}>{g.owner_email} · {g.seats_requested ?? '?'} seats · {g.region || 'default region'} · {fmtWhen(g.created_at)}</span></span>
-                    <button type="button" className="btn sm" disabled title="Approving arrives with the signup flow (step 7.5)">Approve</button>
+                    <button type="button" className="btn sm p" onClick={() => void approve(g)}>Approve</button>
                     <button type="button" className="btn sm" onClick={() => decline(g)}>Decline</button>
                   </div>
                 ))}
@@ -151,7 +160,7 @@ export default function PlatformSettingsPage() {
           <label htmlFor="ps-mm">Message shown to customers</label>
           <textarea id="ps-mm" className="in" rows={3} disabled={ro} value={draft.maintenance_message} onChange={(e) => setDraft({ ...draft, maintenance_message: e.target.value })} />
         </div>
-        <Note>Stored now. The tenant app starts showing the message and going read-only with step 7.3.</Note>
+        <Note>While it’s on, every tenant sees this message, the web app is read-only, and desktop apps keep recording and sync when it ends. It takes up to a minute to reach everyone.</Note>
         {saveBtn(['maintenance_message'])}
       </Card>
     );

@@ -2,7 +2,7 @@
 // Every hour figure comes from the same daily report the Timeline and the
 // employee portal use (getAllDailyRows), so the numbers agree everywhere.
 
-import { queryRows } from './db';
+import { queryRows, wsId } from './db';
 import { getAccess, isMissingSchema } from './access';
 import { getAllDailyRows } from './reports-handler';
 import { AGENT_TRACKED_ROLES, normalizeRole } from './roles';
@@ -38,10 +38,10 @@ export type Person = { id: string; name: string; email: string; role: string; de
 export async function trackedPeople(): Promise<Person[]> {
   const rows = await queryRows(
     `SELECT p.id, p.full_name AS name, p.email, p.role, p.shift_type, d.name AS department
-       FROM public.profiles p LEFT JOIN departments d ON d.id = p.department_id
-      WHERE p.role = ANY($1::text[]) AND COALESCE(p.account_status, 'active') = 'active'
+       FROM public.profiles p LEFT JOIN departments d ON d.id = p.department_id AND d.workspace_id = p.workspace_id
+      WHERE p.workspace_id = $2 AND p.role = ANY($1::text[]) AND COALESCE(p.account_status, 'active') = 'active'
       ORDER BY p.full_name`,
-    [AGENT_TRACKED_ROLES],
+    [AGENT_TRACKED_ROLES, wsId()],
   );
   return rows.map((r: any) => ({ id: String(r.id), name: r.name || r.email, email: r.email, role: r.role, department: r.department || null, shiftType: r.shift_type || null }));
 }
@@ -89,12 +89,15 @@ export async function loadShiftContext(): Promise<{ ctx: ShiftContext; migrated:
     departmentZones: new Map(),
   };
   try {
+    // Phase 7.1: only this company's templates and assignments. (Before this, an "everyone"
+    // template of another company would have applied to these people.)
+    const ws = wsId();
     const [templates, versions, assignments, depts] = await Promise.all([
       // Archived templates are hidden in the UI but still apply to the days they were assigned.
-      queryRows(`SELECT id::text, name, time_zone FROM shift_templates`),
-      queryRows(`SELECT template_id::text, effective_from::text, start_time, end_time, work_days FROM shift_template_versions`),
-      queryRows(`SELECT template_id::text, employee_id::text, department_id::text, everyone, effective_from::text FROM shift_template_assignments`),
-      queryRows(`SELECT id::text, time_zone FROM departments`),
+      queryRows(`SELECT id::text, name, time_zone FROM shift_templates WHERE workspace_id = $1`, [ws]),
+      queryRows(`SELECT template_id::text, effective_from::text, start_time, end_time, work_days FROM shift_template_versions WHERE workspace_id = $1`, [ws]),
+      queryRows(`SELECT template_id::text, employee_id::text, department_id::text, everyone, effective_from::text FROM shift_template_assignments WHERE workspace_id = $1`, [ws]),
+      queryRows(`SELECT id::text, time_zone FROM departments WHERE workspace_id = $1`, [ws]),
     ]);
     for (const t of templates) ctx.templates.set(t.id, { id: t.id, name: t.name, timeZone: t.time_zone, versions: [] });
     for (const v of versions) ctx.templates.get(v.template_id)?.versions.push({ effectiveFrom: v.effective_from, start: v.start_time, end: v.end_time, workDays: (v.work_days || []).map(Number) });
@@ -122,8 +125,8 @@ export async function effectiveShifts(ids: string[], dates: string[], _unused?: 
   try {
     dayRows = await queryRows(
       `SELECT employee_id::text AS id, work_date::text AS date, kind, start_time, end_time, time_zone, excused, note
-         FROM shift_assignments WHERE employee_id = ANY($1::uuid[]) AND work_date = ANY($2::date[])`,
-      [ids, dates],
+         FROM shift_assignments WHERE workspace_id = $3 AND employee_id = ANY($1::uuid[]) AND work_date = ANY($2::date[])`,
+      [ids, dates, wsId()],
     );
   } catch (e) {
     if (!isMissingSchema(e)) throw e;
@@ -131,8 +134,8 @@ export async function effectiveShifts(ids: string[], dates: string[], _unused?: 
   }
   const [{ ctx, migrated: m2 }, weeklyRows, people, followed] = await Promise.all([
     loadShiftContext(),
-    queryRows(`SELECT employee_id::text AS id, schedule FROM timeline_employee_config WHERE employee_id = ANY($1::uuid[])`, [ids]).catch(() => [] as any[]),
-    queryRows(`SELECT id::text, department_id::text, time_zone FROM public.profiles WHERE id = ANY($1::uuid[])`, [ids]).catch(() => [] as any[]),
+    queryRows(`SELECT employee_id::text AS id, schedule FROM timeline_employee_config WHERE workspace_id = $2 AND employee_id = ANY($1::uuid[])`, [ids, wsId()]).catch(() => [] as any[]),
+    queryRows(`SELECT id::text, department_id::text, time_zone FROM public.profiles WHERE workspace_id = $2 AND id = ANY($1::uuid[])`, [ids, wsId()]).catch(() => [] as any[]),
     followedClientHours(ids),
   ]);
   const weekly = new Map<string, any[]>(weeklyRows.map((r: any) => [r.id, Array.isArray(r.schedule) ? r.schedule : []]));
@@ -161,10 +164,10 @@ export async function followedClientHours(ids: string[]): Promise<Map<string, Cl
       `SELECT m.employee_id::text AS employee_id, m.follow_from::text AS follow_from, c.id::text AS client_id, c.name,
               v.effective_from::text AS effective_from, v.time_zone, v.start_time, v.end_time, v.work_days
          FROM client_members m
-         JOIN clients c ON c.id = m.client_id AND c.status <> 'archived'
-         JOIN client_hours_versions v ON v.client_id = c.id
-        WHERE m.follow_hours AND m.employee_id = ANY($1::uuid[])`,
-      [ids],
+         JOIN clients c ON c.id = m.client_id AND c.workspace_id = m.workspace_id AND c.status <> 'archived'
+         JOIN client_hours_versions v ON v.client_id = c.id AND v.workspace_id = m.workspace_id
+        WHERE m.workspace_id = $2 AND m.follow_hours AND m.employee_id = ANY($1::uuid[])`,
+      [ids, wsId()],
     );
     for (const r of rows) {
       if (!out.has(r.employee_id)) out.set(r.employee_id, { clientId: r.client_id, name: r.name, from: r.follow_from, versions: [] });

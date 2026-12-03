@@ -1,6 +1,8 @@
 import { NextRequest } from 'next/server';
 import { pq, ptx } from '@/lib/platform/db';
 import { pErr, pOk, platformAudit, requireStaff } from '@/lib/platform/auth';
+import { clearPlatformRuntimeCache } from '@/lib/platform-runtime';
+import { clearEntitlementsCache } from '@/lib/entitlements';
 import { FEATURES, PLANS, TENANT_COLUMNS, TENANT_FROM, workspaceUsage, type FeatureKey } from '@/lib/platform/tenants';
 
 export const dynamic = 'force-dynamic';
@@ -9,7 +11,7 @@ export const dynamic = 'force-dynamic';
 // GET needs View tenants. PATCH, one change per call:
 //   { name }                                   Billing   rename (also Settings → Company name)
 //   { plan, seatLimit, status, trialEndsAt }   Billing   plan, seats, trial/active
-//   { action: 'suspend', reason } / 'resume'   Billing   status only; enforced from step 7.3
+//   { action: 'suspend', reason } / 'resume'   Billing   users and agents of a suspended tenant are refused (lib/workspace-status)
 //   { features: {...}, retentionDays }         Feature flags
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -76,10 +78,12 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
       if (!reason) return pErr('Say why the tenant is suspended');
       if (t.status === 'suspended') return pOk({ ok: true });
       await pq(`UPDATE workspaces SET status = 'suspended', suspended_at = now(), suspended_reason = $2, updated_at = now() WHERE id = $1`, [id, reason]);
+      clearPlatformRuntimeCache();
       await audit(`Tenant suspended: ${t.name}`, { reason });
     } else {
       if (t.status !== 'suspended') return pOk({ ok: true });
       await pq(`UPDATE workspaces SET status = 'active', suspended_at = NULL, suspended_reason = NULL, updated_at = now() WHERE id = $1`, [id]);
+      clearPlatformRuntimeCache();
       await audit(`Tenant resumed: ${t.name}`);
     }
     return pOk({ ok: true });
@@ -114,6 +118,22 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
     return pOk({ ok: true });
   }
 
+  // Desktop agent update ring (migrations/20261225) -------------------------------
+  if (body?.updateRing !== undefined) {
+    const denied = need('feature_flags'); if (denied) return denied;
+    const ring = String(body.updateRing);
+    if (!['early', 'stable', 'paused'].includes(ring)) return pErr('Pick early, stable or paused');
+    try {
+      await pq(`INSERT INTO workspace_entitlements (workspace_id) VALUES ($1) ON CONFLICT (workspace_id) DO NOTHING`, [id]);
+      await pq(`UPDATE workspace_entitlements SET update_ring = $2, updated_at = now(), updated_by = $3 WHERE workspace_id = $1`, [id, ring, staff.id]);
+    } catch (e: any) {
+      if (String(e?.code) === '42703') return pErr('Apply migrations/20261225_agent_update_rings.sql first', 503);
+      throw e;
+    }
+    await audit(`Agent update ring for ${t.name}: ${ring}`);
+    return pOk({ ok: true });
+  }
+
   // Features and retention -----------------------------------------------------
   if (body?.features !== undefined || body?.retentionDays !== undefined) {
     const denied = need('feature_flags'); if (denied) return denied;
@@ -133,6 +153,7 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
     vals.push(staff.id);
     await pq(`INSERT INTO workspace_entitlements (workspace_id) VALUES ($1) ON CONFLICT (workspace_id) DO NOTHING`, [id]);
     await pq(`UPDATE workspace_entitlements SET ${sets.join(', ')}, updated_at = now(), updated_by = $${vals.length} WHERE workspace_id = $1`, vals);
+    clearEntitlementsCache();
     for (const k of keys) if (f[k] !== t[k]) await audit(`Feature ${f[k] ? 'enabled' : 'disabled'}: ${FEATURE_LABEL[k as FeatureKey]} for ${t.name}`);
     if (retention !== undefined && retention !== (t.screenshot_retention_days ?? null)) {
       await audit(`Screenshot retention for ${t.name}: ${retention === null ? 'default' : `${retention} days`}`);
@@ -141,4 +162,26 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
   }
 
   return pErr('Nothing to change');
+}
+
+// Close a tenant (prototype "Delete tenant"). Billing permission; the request
+// must repeat the company's exact name. The workspace is marked closed: nobody
+// can sign in and its agents stop (same enforcement as suspension). Its data is
+// kept, so a mistake can be undone by platform engineering; permanent erasure
+// is a separate, deliberate job.
+export async function DELETE(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
+  const staff = await requireStaff(req, 'billing');
+  if (!('id' in staff)) return staff;
+  const { id } = await ctx.params;
+  if (!UUID.test(id)) return pErr('Tenant not found', 404);
+  const t = await load(id);
+  if (!t) return pErr('Tenant not found', 404);
+  if (t.is_platform_home) return pErr('You can’t close your own company');
+  let body: any = {};
+  try { body = await req.json(); } catch { /* no body */ }
+  if (String(body?.confirm || '').trim() !== t.name) return pErr('Type the company’s exact name to confirm');
+  await pq(`UPDATE workspaces SET status = 'closed', deleted_at = now(), updated_at = now() WHERE id = $1 AND deleted_at IS NULL`, [id]);
+  clearPlatformRuntimeCache();
+  await platformAudit(req, { actor: staff, action: `Tenant closed: ${t.name}`, workspaceId: id, targetType: 'workspace', targetId: id });
+  return pOk({ ok: true });
 }

@@ -1,11 +1,12 @@
 'use client';
 
-// Tenants (prototype pTenants). "Create tenant" stays hidden until tenant
-// data isolation ships (PHASE7_PLAN.md, 7.1–7.2).
+// Tenants (prototype pTenants), with "Create tenant" (Billing permission):
+// the owner gets an invitation email to set a password.
 
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Bar, Card, Chips, Empty, Icon, PageHead, Pill, Who, downloadText, toCsv } from '@/components/ui';
+import { Bar, Card, Chips, Empty, Icon, PageHead, Pill, Who, downloadText, toCsv, useUI } from '@/components/ui';
+import { useRouter } from 'next/navigation';
 import { TenantStatus, overSeats, regionLabel, type Tenant } from '@/components/platform/tenant-ui';
 import { pfetch } from '@/lib/platform/client';
 
@@ -16,8 +17,43 @@ export default function TenantsPage() {
   const [error, setError] = useState('');
   const [f, setF] = useState<Filter>('All');
   const [q, setQ] = useState('');
+  const [plans, setPlans] = useState<string[]>([]);
+  const [canCreate, setCanCreate] = useState(false);
+  const { modal, toast } = useUI();
+  const router = useRouter();
 
-  useEffect(() => { pfetch<{ tenants: Tenant[] }>('/api/platform/tenants').then((d) => setTenants(d.tenants)).catch((e) => setError(e.message)); }, []);
+  const load = () => pfetch<{ tenants: Tenant[]; plans: string[]; canCreate: boolean }>('/api/platform/tenants')
+    .then((d) => { setTenants(d.tenants); setPlans(d.plans || []); setCanCreate(!!d.canCreate); }).catch((e) => setError(e.message));
+  useEffect(() => { void load(); }, []);
+
+  const create = () => modal({
+    title: 'Create tenant',
+    body: (
+      <>
+        <div className="fld"><label htmlFor="nt-c">Company name</label><input id="nt-c" className="in" name="company" autoFocus /></div>
+        <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(160px,1fr))', gap: 10 }}>
+          <div className="fld"><label htmlFor="nt-n">Owner name</label><input id="nt-n" className="in" name="ownerName" /></div>
+          <div className="fld"><label htmlFor="nt-e">Owner email</label><input id="nt-e" className="in" name="ownerEmail" type="email" /></div>
+        </div>
+        <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(140px,1fr))', gap: 10 }}>
+          <div className="fld"><label htmlFor="nt-p">Plan</label><select id="nt-p" className="in" name="plan" defaultValue="">{[['', 'Not set'], ...plans.map((p) => [p, p])].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></div>
+          <div className="fld"><label htmlFor="nt-s">Seats</label><input id="nt-s" className="in" name="seatLimit" inputMode="numeric" placeholder="No limit" /></div>
+          <div className="fld"><label htmlFor="nt-st">Status</label><select id="nt-st" className="in" name="status" defaultValue="trial"><option value="trial">Trial</option><option value="active">Active</option></select></div>
+        </div>
+        <div className="note">The owner gets an email to set their password, then follows Get started. Shift hours and tracking can be changed in their Settings.</div>
+      </>
+    ),
+    ok: 'Create tenant',
+    onOk: async (v) => {
+      const company = String(v.company || '').trim(), ownerName = String(v.ownerName || '').trim(), ownerEmail = String(v.ownerEmail || '').trim();
+      if (!company || !ownerName || !/@/.test(ownerEmail)) { toast('Add the company, owner name and email', 'warn'); return false; }
+      try {
+        const r = await pfetch<{ id: string; invited: boolean }>('/api/platform/tenants', { method: 'POST', json: { company, ownerName, ownerEmail, plan: v.plan || null, seatLimit: v.seatLimit || null, status: v.status } });
+        toast(r.invited ? `${company} created · invite sent to ${ownerEmail}` : `${company} created · email not sent (SMTP)`);
+        setTimeout(() => router.push(`/platform/tenants/${r.id}`), 0);
+      } catch (e: any) { toast(e.message, 'warn'); return false; }
+    },
+  });
 
   const attention = (t: Tenant) => overSeats(t) || t.status !== 'active';
   const list = useMemo(() => (tenants || []).filter((t) => (
@@ -38,7 +74,10 @@ export default function TenantsPage() {
   return (
     <>
       <PageHead sub={`${tenants.length} ${tenants.length === 1 ? 'company' : 'companies'} · ${seats} seats in use`} title="Tenants"
-        right={<button type="button" className="btn" onClick={exportCsv}><Icon name="download" size={14} />Export</button>} />
+        right={<>
+          <button type="button" className="btn" onClick={exportCsv}><Icon name="download" size={14} />Export</button>
+          {canCreate && <button type="button" className="btn p" onClick={create}><Icon name="plus" size={14} />Create tenant</button>}
+        </>} />
       <Card title={
         <Chips<Filter> value={f} onChange={setF} options={[
           ['All', tenants.length],

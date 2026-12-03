@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server';
 import { err, ok, requireAuth } from '@/lib/api';
-import { getExistingColumns, queryRows } from '@/lib/db';
+import { getExistingColumns, queryRows, wsId } from '@/lib/db';
 import { getAccess } from '@/lib/access';
 import { getSettings } from '@/lib/settings';
 import { isIsoDate } from '@/lib/portal';
@@ -43,11 +43,11 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
     const rows = await queryRows(
       `SELECT s.id::text, s.employee_id::text, s.captured_at, ${url} AS url
          FROM screenshots s
-        WHERE s.employee_id = ANY($1::uuid[]) AND s.captured_at >= $2 AND s.captured_at < $3 ${expired}
+        WHERE s.employee_id = ANY($1::uuid[]) AND s.workspace_id = $4 AND s.captured_at >= $2 AND s.captured_at < $3 ${expired}
           AND ${url} IS NOT NULL
           AND NOT EXISTS (SELECT 1 FROM screenshot_flags f WHERE f.screenshot_id = s.id AND COALESCE(f.status, 'open') <> 'dismissed')
         ORDER BY s.captured_at DESC LIMIT 400`,
-      [client.members.map((m) => m.id), getTimelineWindowForDate(dates[0]).startIso, getTimelineWindowForDate(dates[dates.length - 1]).endIso],
+      [client.members.map((m) => m.id), getTimelineWindowForDate(dates[0]).startIso, getTimelineWindowForDate(dates[dates.length - 1]).endIso, wsId()],
     );
     const names = new Map(client.members.map((m) => [m.id, m.name]));
     const items = rows

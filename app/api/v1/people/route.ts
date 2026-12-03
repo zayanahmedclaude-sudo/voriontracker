@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server';
-import { queryRows } from '@/lib/db';
+import { queryRows, wsId } from '@/lib/db';
 import { apiJson, authenticateApiKey, decodeCursor, encodeCursor, pageSize } from '@/lib/api-keys';
 import { tenantRoute } from '@/lib/tenant-context';
 
@@ -17,15 +17,14 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
   const after = String(decodeCursor(sp.get('cursor'))?.after ?? '');
   const status = sp.get('status') || '';
   try {
-    // Phase 7.1: filter by workspace (profiles has no workspace_id yet; auth.key.workspaceId).
     const rows = await queryRows(
       `SELECT p.id::text, COALESCE(p.full_name, p.email) AS name, p.email, p.role, d.id::text AS team_id, d.name AS team_name,
               COALESCE(p.account_status, 'active') AS status, p.time_zone
          FROM public.profiles p LEFT JOIN departments d ON d.id = p.department_id
-        WHERE p.role <> 'client' AND ($1 = '' OR p.id::text > $1) AND ($2 = '' OR COALESCE(p.account_status, 'active') = $2)
+        WHERE p.workspace_id = $4 AND p.role <> 'client' AND ($1 = '' OR p.id::text > $1) AND ($2 = '' OR COALESCE(p.account_status, 'active') = $2)
         ORDER BY p.id::text
         LIMIT $3`,
-      [after, status, limit + 1],
+      [after, status, limit + 1, wsId()],
     );
     const page = rows.slice(0, limit);
     return apiJson({

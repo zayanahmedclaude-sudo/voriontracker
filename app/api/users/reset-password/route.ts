@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server';
 import { requireRole, err, ok } from '@/lib/api';
 import { sendPasswordReset, UserServiceError } from '@/lib/user';
-import { sql } from '@/lib/db';
+import { sql, wsId } from '@/lib/db';
 import { isHrRestrictedRole, normalizeRole } from '@/lib/roles';
 import { invalidatesCache } from '@/lib/cache';
 import { tenantRoute } from '@/lib/tenant-context';
@@ -17,7 +17,7 @@ async function postHandler(req: NextRequest) {
   if (!email) return err('email is required', 400);
 
   const actorRole = normalizeRole(authUser.role);
-  const [targetUser] = await sql`SELECT role FROM public.profiles WHERE LOWER(email) = ${String(email).trim().toLowerCase()} LIMIT 1`;
+  const [targetUser] = await sql`SELECT role FROM public.profiles WHERE LOWER(email) = ${String(email).trim().toLowerCase()} AND workspace_id = ${wsId()} LIMIT 1`;
   if (!targetUser) return err('User not found', 404);
   const targetRole = normalizeRole(targetUser.role);
   if (actorRole === 'admin' && targetRole === 'superadmin') {

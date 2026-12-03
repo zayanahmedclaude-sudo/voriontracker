@@ -1,4 +1,6 @@
 import { NextRequest } from 'next/server';
+import { workspaceBlockResponse } from '@/lib/workspace-status';
+const DEFAULT_WS = '00000000-0000-0000-0000-000000000001';
 import { sql, wsId } from '@/lib/db';
 import { signToken } from '@/lib/auth';
 import { corsHeaders, requireAuth, ok, err, options } from '@/lib/api';
@@ -65,6 +67,8 @@ function recordFailedLogin(key: string, now: number) {
 export const GET = tenantRoute(async function GET(req: NextRequest) {
   const user = await requireAuth(req);
   if ('status' in user) return user;
+  // A support session can't be turned into an ordinary (30-day) session.
+  if ((user as { support?: unknown }).support) return err('Support sessions can’t be renewed', 403, corsHeaders(req));
   await ensureProfileSchema();
 
   try {
@@ -80,6 +84,8 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
     if (isInactiveAccountStatus(profile.account_status)) {
       return err('This account is inactive. Please contact a super admin.', 403, corsHeaders(req));
     }
+    const suspendedRenew = await workspaceBlockResponse(String(profile.workspace_id || DEFAULT_WS), corsHeaders(req));
+    if (suspendedRenew) return suspendedRenew;
 
     // Sliding renewal: long-running desktop agents call this periodically and
     // replace their stored token so an active install never hits JWT expiry.
@@ -156,6 +162,8 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
   if (isInactiveAccountStatus(profile.account_status)) {
     return err('This account is inactive. Please contact a super admin.', 403, corsHeaders(req));
   }
+  const suspended = await workspaceBlockResponse(String(profile.workspace_id || DEFAULT_WS), corsHeaders(req));
+  if (suspended) return suspended;
 
   profile.role = normalizeRole(profile.role);
   // Phase 7.1: from here on the request (settings, 2FA, SSO rules) runs as the person's company.

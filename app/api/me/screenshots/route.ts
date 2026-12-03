@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server';
 import { err, ok, requireAuth } from '@/lib/api';
-import { getExistingColumns, queryRows } from '@/lib/db';
+import { getExistingColumns, queryRows, wsId } from '@/lib/db';
 import { isMissingSchema } from '@/lib/access';
 import { getTimelineWindowForDate } from '@/lib/shifts';
 import { isIsoDate, isPortalRole, todayShiftDate } from '@/lib/portal';
@@ -28,18 +28,18 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
     const rows = await queryRows(
       `SELECT s.id, s.captured_at, s.active_app, s.activity_pct, ${file} AS file_url, ${thumb} AS thumbnail_url
        FROM screenshots s
-       WHERE s.employee_id = $1 AND s.captured_at >= $2 AND s.captured_at < $3 AND s.captured_at < $4
+       WHERE s.employee_id = $1 AND s.workspace_id = $6 AND s.captured_at >= $2 AND s.captured_at < $3 AND s.captured_at < $4
        ORDER BY s.captured_at DESC LIMIT $5`,
-      [user.sub, range.startIso, range.endIso, beforeIso, limit + 1],
+      [user.sub, range.startIso, range.endIso, beforeIso, limit + 1, wsId()],
     );
     let pending = new Map<string, string>();
     try {
       const reqs = await queryRows(
         // Latest request per screenshot, so a new request after a denial shows as pending.
         `SELECT DISTINCT ON (screenshot_id) screenshot_id::text AS id, status FROM employee_requests
-          WHERE employee_id = $1 AND kind = 'screenshot_delete' AND screenshot_id = ANY($2::uuid[]) AND status IN ('pending', 'denied')
+          WHERE employee_id = $1 AND workspace_id = $3 AND kind = 'screenshot_delete' AND screenshot_id = ANY($2::uuid[]) AND status IN ('pending', 'denied')
           ORDER BY screenshot_id, (status = 'pending') DESC, created_at DESC`,
-        [user.sub, rows.map((r: any) => r.id)],
+        [user.sub, rows.map((r: any) => r.id), wsId()],
       );
       pending = new Map(reqs.map((r: any) => [r.id, r.status]));
     } catch (e) { if (!isMissingSchema(e)) throw e; }

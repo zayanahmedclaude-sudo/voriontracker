@@ -1,4 +1,4 @@
-import { sql } from './db';
+import { sql, wsId } from './db';
 import { ensureTimelineSchema } from './timeline-schema';
 
 export type AuditEvent = {
@@ -17,7 +17,7 @@ export async function attachTimelineAudit(rows: any[], range: { startIso: string
   await ensureTimelineSchema();
   const ids = rows.map(row => row.id);
   const securityPromise = sql`SELECT id, employee_id, type, target, action, details, created_at FROM security_events
-      WHERE employee_id = ANY(${ids}::uuid[])
+      WHERE employee_id = ANY(${ids}::uuid[]) AND workspace_id = ${wsId()}
       AND created_at >= ${range.startIso} AND created_at < ${range.endIso}
       ORDER BY created_at ASC`.catch((error: { code?: string }) => {
     // Security events predate schema migrations in some installations. Keep
@@ -27,16 +27,16 @@ export async function attachTimelineAudit(rows: any[], range: { startIso: string
   });
   const [attendance, breaks, security, recorded] = await Promise.all([
     sql`SELECT id, employee_id, check_in, check_out FROM attendance
-        WHERE employee_id = ANY(${ids}::uuid[])
+        WHERE employee_id = ANY(${ids}::uuid[]) AND workspace_id = ${wsId()}
         AND (check_in >= ${range.startIso} AND check_in < ${range.endIso}
           OR check_out >= ${range.startIso} AND check_out < ${range.endIso})`,
     sql`SELECT b.id, a.employee_id, b.start_time, b.end_time FROM breaks b
         JOIN attendance a ON a.id = b.attendance_id
-        WHERE a.employee_id = ANY(${ids}::uuid[])
+        WHERE a.employee_id = ANY(${ids}::uuid[]) AND a.workspace_id = ${wsId()}
         AND (b.start_time >= ${range.startIso} AND b.start_time < ${range.endIso}
           OR b.end_time >= ${range.startIso} AND b.end_time < ${range.endIso})`,
     securityPromise,
-    sql`SELECT * FROM timeline_events WHERE employee_id=ANY(${ids}::uuid[]) AND created_at>=${range.startIso} AND created_at<${range.endIso} ORDER BY created_at`,
+    sql`SELECT * FROM timeline_events WHERE employee_id=ANY(${ids}::uuid[]) AND workspace_id=${wsId()} AND created_at>=${range.startIso} AND created_at<${range.endIso} ORDER BY created_at`,
   ]);
   const events = new Map<string, AuditEvent[]>();
   function add(employee: string, event: AuditEvent) {

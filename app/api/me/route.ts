@@ -1,13 +1,13 @@
 import { NextRequest } from 'next/server';
 import { err, ok, requireAuth } from '@/lib/api';
-import { queryRows } from '@/lib/db';
+import { queryRows, wsId } from '@/lib/db';
 import { getSettings } from '@/lib/settings';
 import { getAccess, isMissingSchema, loadStoredRoles } from '@/lib/access';
 import { BUILT_IN_ROLES, DEFAULT_PERMISSIONS, effectivePermissions } from '@/lib/access-model';
 import { roleLabel as getRoleLabel, normalizeRole } from '@/lib/roles';
 import { SCREENSHOT_RETENTION_DAYS } from '@/lib/screenshot-retention';
 import { loadRetention } from '@/lib/compliance';
-import { DEFAULT_WORKSPACE_ID } from '@/lib/workforce-jobs';
+
 import { addDays, getTimelineWindowForDate } from '@/lib/shifts';
 import { TARGET_MINUTES, isIsoDate, isPortalRole, portalDay, portalWeek, todayShiftDate, weekStart } from '@/lib/portal';
 import { effectiveShifts, trackedPeople } from '@/lib/workforce';
@@ -26,8 +26,8 @@ async function myRequests(userId: string, sinceDays = 60) {
     const rows = await queryRows(
       `SELECT r.*, r.work_date::text AS work_date, sp.full_name AS swap_with_name
        FROM employee_requests r LEFT JOIN public.profiles sp ON sp.id = r.swap_with
-       WHERE r.employee_id = $1 AND r.created_at > NOW() - ($2 * INTERVAL '1 day') ORDER BY r.created_at DESC`,
-      [userId, sinceDays],
+       WHERE r.employee_id = $1 AND r.created_at > NOW() - ($2 * INTERVAL '1 day') AND r.workspace_id = $3 ORDER BY r.created_at DESC`,
+      [userId, sinceDays, wsId()],
     );
     return { migrated: true, rows };
   } catch (e) {
@@ -39,8 +39,8 @@ async function myRequests(userId: string, sinceDays = 60) {
 async function myMessages(userId: string, limit: number) {
   return queryRows(
     `SELECT id, alert_type, title, description, metadata, is_read, created_at FROM alerts
-     WHERE employee_id = $1 ORDER BY created_at DESC LIMIT $2`,
-    [userId, limit],
+     WHERE employee_id = $1 AND workspace_id = $3 ORDER BY created_at DESC LIMIT $2`,
+    [userId, limit, wsId()],
   );
 }
 
@@ -70,14 +70,14 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
       const [day, messages, lastShot] = await Promise.all([
         portalDay(user.sub, date),
         myMessages(user.sub, 3),
-        queryRows(`SELECT MAX(captured_at) AS at FROM screenshots WHERE employee_id = $1 AND captured_at > NOW() - INTERVAL '2 days'`, [user.sub]),
+        queryRows(`SELECT MAX(captured_at) AS at FROM screenshots WHERE employee_id = $1 AND workspace_id = $2 AND captured_at > NOW() - INTERVAL '2 days'`, [user.sub, wsId()]),
       ]);
       // Average activity over the 7 shift days before today, for "above/below your average".
       const todayStart = getTimelineWindowForDate(date).startIso;
       const avg = await queryRows(
         `SELECT ROUND(AVG(activity_pct))::int AS pct FROM screenshots
-         WHERE employee_id = $1 AND activity_pct IS NOT NULL AND captured_at >= $2::timestamptz - INTERVAL '7 days' AND captured_at < $2::timestamptz`,
-        [user.sub, todayStart],
+         WHERE employee_id = $1 AND workspace_id = $3 AND activity_pct IS NOT NULL AND captured_at >= $2::timestamptz - INTERVAL '7 days' AND captured_at < $2::timestamptz`,
+        [user.sub, todayStart, wsId()],
       );
       return ok({
         ...common,
@@ -85,7 +85,7 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
         averageActivityPct: avg[0]?.pct ?? null,
         lastScreenshotAt: lastShot[0]?.at || null,
         messages,
-        unread: (await queryRows(`SELECT COUNT(*)::int AS n FROM alerts WHERE employee_id = $1 AND NOT COALESCE(is_read, false)`, [user.sub]))[0]?.n || 0,
+        unread: (await queryRows(`SELECT COUNT(*)::int AS n FROM alerts WHERE employee_id = $1 AND workspace_id = $2 AND NOT COALESCE(is_read, false)`, [user.sub, wsId()]))[0]?.n || 0,
       });
     }
 
@@ -142,8 +142,8 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
       const flags = await queryRows(
         `SELECT f.id, f.created_at, COALESCE(f.status, 'open') AS status, s.captured_at, s.active_app
          FROM screenshot_flags f LEFT JOIN screenshots s ON s.id = f.screenshot_id
-         WHERE f.employee_id = $1 ORDER BY f.created_at DESC LIMIT 20`,
-        [user.sub],
+         WHERE f.employee_id = $1 AND f.workspace_id = $2 ORDER BY f.created_at DESC LIMIT 20`,
+        [user.sub, wsId()],
       ).catch(() => []);
       const requests = await myRequests(user.sub, 120);
       return ok({
@@ -178,11 +178,11 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
       }
       const [devices, access, retention] = await Promise.all([
         queryRows(
-          `SELECT hostname, os_platform, app_version, last_seen_at FROM device_registrations WHERE employee_id = $1 ORDER BY last_seen_at DESC NULLS LAST LIMIT 3`,
-          [user.sub],
+          `SELECT hostname, os_platform, app_version, last_seen_at FROM device_registrations WHERE employee_id = $1 AND workspace_id = $2 ORDER BY last_seen_at DESC NULLS LAST LIMIT 3`,
+          [user.sub, wsId()],
         ).catch(() => []),
         getAccess(user.sub, user.role),
-        loadRetention(DEFAULT_WORKSPACE_ID).catch(() => null),
+        loadRetention(wsId()).catch(() => null),
       ]);
       return ok({
         ...common,

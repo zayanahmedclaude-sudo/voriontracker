@@ -1,13 +1,13 @@
 import { NextRequest } from 'next/server';
 import { requireAuth, err } from '@/lib/api';
-import { queryRows } from '@/lib/db';
+import { queryRows, wsId } from '@/lib/db';
 import { isMissingSchema } from '@/lib/access';
 import { requireAgentProtocol } from '@/lib/screenshot-protocol';
 import { agentOk } from '@/lib/agent-version';
 import { currentShiftDate } from '@/lib/shifts';
 import { isAgentTrackedRole, normalizeRole } from '@/lib/roles';
 import { isUuid } from '@/lib/ai-usage';
-import { DEFAULT_WORKSPACE_ID } from '@/lib/workforce-jobs';
+
 import { tenantRoute } from '@/lib/tenant-context';
 
 export const dynamic = 'force-dynamic';
@@ -59,7 +59,7 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
     const ids = [...new Set([...sums.keys()].map((k) => k.split('|')[0]))];
     const known = new Set((await queryRows(
       `SELECT id::text FROM ai_tools WHERE workspace_id = $1 AND id = ANY($2::uuid[])`,
-      [DEFAULT_WORKSPACE_ID, ids],
+      [wsId(), ids],
     )).map((r: any) => r.id));
     const tools: string[] = [];
     const days: string[] = [];
@@ -76,7 +76,7 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
          FROM unnest($3::uuid[], $4::date[], $5::int[]) AS u(tool_id, day, seconds)
        ON CONFLICT (workspace_id, employee_id, tool_id, day)
        DO UPDATE SET seconds = LEAST(${DAY_CAP}, ai_tool_usage.seconds + EXCLUDED.seconds), updated_at = NOW()`,
-      [DEFAULT_WORKSPACE_ID, user.sub, tools, days, secs],
+      [wsId(), user.sub, tools, days, secs],
     );
     return agentOk(req, user, { stored: tools.length, migrated: true });
   } catch (e: any) {

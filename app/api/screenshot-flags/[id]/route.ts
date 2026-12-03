@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server';
-import { sql } from '@/lib/db';
+import { sql, wsId } from '@/lib/db';
 import { requireAuth, err, ok } from '@/lib/api';
 import { ensureRoleFeatureSchema } from '@/lib/schema';
 import { canViewFlags, normalizeRole } from '@/lib/roles';
@@ -31,7 +31,7 @@ export const PATCH = tenantRoute(async function PATCH(req: NextRequest, context:
           resolved_at = ${reopened ? null : new Date().toISOString()},
           resolution_note = ${reopened ? null : note},
           updated_at = NOW()
-      WHERE id = ${id}
+      WHERE id = ${id} AND workspace_id = ${wsId()}
       RETURNING id, status, resolved_at, resolution_note
     `;
     if (!rows.length) return err('Flag not found', 404);
