@@ -189,6 +189,8 @@ export default function App() {
       on<UpdaterStatus>('updater:progress', (d) => setUpdater((p) => ({ ...p, checking: false, progress: d.percent ?? 0, message: `Downloading update ${Math.round(d.percent ?? 0)}%` }))),
       on<UpdaterStatus>('updater:downloaded', (d) => setUpdater((p) => ({ ...p, ...d, checking: false, downloaded: true, progress: null, error: '', message: `Version ${d.version ?? ''} is ready to install` }))),
       on<UpdaterStatus & { message?: string }>('updater:error', (d) => setUpdater((p) => ({ ...p, checking: false, progress: null, error: d.message || 'Update check failed' }))),
+      // The supervisor service installs the update; HourKeepr restarts on its own.
+      on<UpdaterStatus>('updater:installing', (d) => setUpdater((p) => ({ ...p, checking: false, downloaded: false, progress: null, error: '', message: `Installing version ${d.version ?? ''}. HourKeepr restarts in a moment.` }))),
     ];
 
     void Promise.all([agent.getStatus(), agent.getAlerts(), agent.updater.getStatus()]).then(([s, list, u]) => {
