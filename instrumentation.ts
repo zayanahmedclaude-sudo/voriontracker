@@ -5,7 +5,13 @@
 export async function register() {
   if (process.env.NEXT_RUNTIME !== 'nodejs') return;
   // Per-workspace usage metering for the platform console (lib/usage-meter.ts).
-  if (process.env.DATABASE_URL) (await import('./lib/usage-meter')).startUsageMeter();
+  // The NEXT_RUNTIME test must wrap the import itself: this file is also built
+  // for the Edge runtime, and webpack only drops the import (and `pg` with it)
+  // from that bundle when the condition around it is statically false.
+  if (process.env.NEXT_RUNTIME === 'nodejs' && process.env.DATABASE_URL) {
+    const { startUsageMeter } = await import('./lib/usage-meter');
+    startUsageMeter();
+  }
   const { recordError, formatLogArgs } = await import('./lib/runtime-metrics');
   const marker = Symbol.for('vorion.consoleErrorWrapped');
   const consoleAny = console as any;
