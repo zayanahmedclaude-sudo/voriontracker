@@ -70,6 +70,7 @@ function buildNav(role: Role, perms: PermissionMap | null | undefined, privacy =
     { label: 'Monitor', items: [
       { href: '/home', label: 'Briefing', icon: 'grid', show: true, module: 'dashboard' },
       { href: '/live', label: 'Live', icon: 'live', show: canMonitorAll(role), module: 'live' },
+      { href: '/recordings', label: 'Live recordings', icon: 'monitor', show: canMonitorAll(role), module: 'live' },
       { href: '/timeline', label: 'Timeline', icon: 'lines', show: true, module: 'timeline' },
       { href: '/screenshots', label: 'Screenshots', icon: 'image', show: !isHr, module: 'shots' },
       { href: '/review', label: 'Review queue', icon: 'flag', show: canViewFlags(role), module: 'flags' },
@@ -107,6 +108,7 @@ function buildNav(role: Role, perms: PermissionMap | null | undefined, privacy =
     ] },
     // Tracked staff (HR, QA) also have their own portal pages.
     { label: 'Me', items: [
+      { href: '/inbox', label: 'Messages', icon: 'msg', show: true },
       { href: '/me', label: 'My day', icon: 'sun', show: isAgentTrackedRole(role) },
     ] },
   ];
@@ -418,7 +420,7 @@ function Frame({ nav, role, user, theme, onToggleTheme, onSignOut, children }: {
   const noteRows: Array<[IconName, string, string, string, string]> = [
     ...(pending > 0 ? [['key', '#FFC65C', `${pending} access ${pending === 1 ? 'request is' : 'requests are'} waiting for you.`, 'Review', '/roles?tab=requests'] as [IconName, string, string, string, string]] : []),
     ...(pendingEmp > 0 ? [['card', '#B7A2FF', `${pendingEmp} employee ${pendingEmp === 1 ? 'request is' : 'requests are'} waiting for a decision.`, 'Review', '/timesheets'] as [IconName, string, string, string, string]] : []),
-    ...(unread > 0 ? [['msg', '#D4F65A', `${unread} unread ${unread === 1 ? 'message' : 'messages'}.`, 'Read', '/me/inbox'] as [IconName, string, string, string, string]] : []),
+    ...(unread > 0 ? [['msg', '#D4F65A', `${unread} unread ${unread === 1 ? 'message' : 'messages'}.`, 'Read', portalOnly ? '/me/inbox' : '/inbox'] as [IconName, string, string, string, string]] : []),
   ];
   const openNotifications = () => modal({
     title: 'Notifications',

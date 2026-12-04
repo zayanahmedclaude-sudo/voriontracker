@@ -154,7 +154,7 @@ export function canUse(effective: PermissionMap | null | undefined, module: Modu
 
 /** Dashboard path → module, for nav and the no-access page. */
 export const PAGE_MODULES: Array<[string, ModuleKey]> = [
-  ['/home', 'dashboard'], ['/live', 'live'], ['/timeline', 'timeline'], ['/screenshots', 'shots'],
+  ['/home', 'dashboard'], ['/live', 'live'], ['/recordings', 'live'], ['/timeline', 'timeline'], ['/screenshots', 'shots'],
   ['/review', 'flags'], ['/reports', 'reports'], ['/audit', 'audit'], ['/devices', 'devices'],
   ['/incidents', 'incidents'], ['/policies', 'policies'], ['/people', 'people'], ['/teams', 'teams'],
   ['/health', 'health'], ['/deploy', 'deploy'], ['/requests', 'requests'], ['/timesheets', 'requests'],
@@ -175,6 +175,7 @@ const API_RULES: Array<[RegExp, Partial<Record<string, [ModuleKey, Op]>>]> = [
   [/^\/api\/live\/stop$/, { POST: ['live', 'c'] }],
   [/^\/api\/alerts$/, { POST: ['live', 'c'] }],
   [/^\/api\/recordings$/, { GET: ['live', 'r'] }],
+  [/^\/api\/live-recordings$/, { GET: ['live', 'r'], POST: ['live', 'c'], DELETE: ['live', 'c'] }],
   [/^\/api\/timeline\/export$/, { GET: ['timeline', 'r'] }],
   [/^\/api\/screenshots(\/[^/]+)?$/, { GET: ['shots', 'r'], DELETE: ['shots', 'd'] }],
   [/^\/api\/screenshot-flags$/, { GET: ['flags', 'r'], POST: ['flags', 'c'] }],

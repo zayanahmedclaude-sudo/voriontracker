@@ -11,6 +11,7 @@ import { sendMessage } from '@/lib/useTeam';
 import { firstName } from '@/components/team';
 import { useTimeDisplay } from '@/lib/useTimeDisplay';
 import { csvTimestamp, zoneShort } from '@/lib/format';
+import { Lightbox } from '@/components/Lightbox';
 
 type Flag = {
   id: string; comment: string; pdf_url?: string | null; pdf_name?: string | null; email_to?: string[]; email_sent_at?: string | null;
@@ -37,6 +38,8 @@ export default function ReviewPage() {
   const [selId, setSelId] = useState('');
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
+  const [full, setFull] = useState(false);
+  const closeFull = useCallback(() => setFull(false), []);
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -137,7 +140,7 @@ export default function ReviewPage() {
           <section className="card span2" style={{ overflow: 'hidden' }}>
             <div className="scr" style={{ aspectRatio: '16/7', padding: 0 }}>
               {sel.screenshot_url
-                ? <img src={sel.screenshot_url} alt={`Flagged screenshot of ${sel.employee_name}`} style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+                ? <img src={sel.screenshot_url} alt={`Flagged screenshot of ${sel.employee_name}`} title="Click to view full screen" onClick={() => setFull(true)} style={{ width: '100%', height: '100%', objectFit: 'contain', cursor: 'zoom-in' }} />
                 : <div className="note" style={{ flex: 1, display: 'grid', placeItems: 'center' }}>Screenshot unavailable</div>}
               <span className="mono note" style={{ position: 'absolute', right: 14, bottom: 14, background: 'rgba(11,13,18,.85)', padding: '3px 8px', borderRadius: 5 }}>{when(sel.captured_at)}</span>
             </div>
@@ -156,7 +159,7 @@ export default function ReviewPage() {
                 <div className="row sub" style={{ gap: 16 }}>
                   {sel.pdf_url && <a href={sel.pdf_url} target="_blank" rel="noreferrer">{sel.pdf_name || 'Attached PDF'}</a>}
                   {sel.email_sent_at && <span>Report emailed {when(sel.email_sent_at)}{sel.email_to?.length ? ` to ${sel.email_to.join(', ')}` : ''}</span>}
-                  {sel.screenshot_url && <a href={sel.screenshot_url} target="_blank" rel="noreferrer">Open full size</a>}
+                  {sel.screenshot_url && <button type="button" className="btn sm" onClick={() => setFull(true)}>Open full size</button>}
                 </div>
                 {st(sel) !== 'open' && (
                   <div className="note" style={{ marginTop: 8 }}>
@@ -188,6 +191,7 @@ export default function ReviewPage() {
           </section>
         )}
       </div>
+      {full && sel?.screenshot_url && <Lightbox src={sel.screenshot_url} alt={`Flagged screenshot of ${sel.employee_name}`} caption={`${sel.employee_name} · ${when(sel.captured_at)}`} onClose={closeFull} />}
     </>
   );
 }

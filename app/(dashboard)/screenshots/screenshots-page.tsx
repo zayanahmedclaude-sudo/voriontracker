@@ -13,6 +13,7 @@ import { useAccess } from '@/lib/useAccess';
 import { useTimeDisplay } from '@/lib/useTimeDisplay';
 import { csvTimestamp, localDate, zoneShort } from '@/lib/format';
 import { Icon, downloadText, toCsv, useUI, type Tone } from '@/components/ui';
+import { Lightbox } from '@/components/Lightbox';
 
 const PER_PAGE = 24;
 const BLUR_KEY = 'hourkeepr-privacy-blur';
@@ -68,6 +69,8 @@ export default function ScreenshotsPage() {
   const [hasMore, setHasMore] = useState(false);
   const [error, setError] = useState('');
   const [blur, setBlur] = useState(true);
+  const [full, setFull] = useState<{ src: string; alt: string } | null>(null);
+  const closeFull = useCallback(() => setFull(null), []);
 
   // When the workspace or this role says "blur sensitive data", every visit
   // starts blurred; otherwise the viewer's last choice is remembered.
@@ -201,7 +204,9 @@ export default function ScreenshotsPage() {
       body: (
         <>
           <div className="scr" style={{ borderRadius: 10, aspectRatio: 'auto', padding: 0 }}>
-            <img src={url} alt={`Screenshot from ${s.user_name} at ${timeOf(s.captured_at)}`} style={{ width: '100%', display: 'block', filter: blur ? 'blur(6px)' : 'none' }} />
+            <img src={url} alt={`Screenshot from ${s.user_name} at ${timeOf(s.captured_at)}`} title="Click to view full screen"
+              onClick={() => setFull({ src: url, alt: `${s.user_name || 'Screenshot'} · ${timeOf(s.captured_at)} · ${s.active_app || 'Unknown app'}` })}
+              style={{ width: '100%', display: 'block', cursor: 'zoom-in', filter: blur ? 'blur(6px)' : 'none' }} />
             <span className={`tag ${tone}`} style={{ top: 10, left: 10 }}>{cat}</span>
           </div>
           <div className="row" style={{ justifyContent: 'space-between' }}>
@@ -214,7 +219,7 @@ export default function ScreenshotsPage() {
       foot: (
         <>
           {canFlag && !s.flagged && <button type="button" className="btn" onClick={() => { closeModal(); flag(s); }}><Icon name="flag" size={14} />Flag for review</button>}
-          <button type="button" className="btn" onClick={() => window.open(url, '_blank', 'noopener')}>Open full size</button>
+          <button type="button" className="btn" onClick={() => setFull({ src: url, alt: `${s.user_name || 'Screenshot'} · ${timeOf(s.captured_at)} · ${s.active_app || 'Unknown app'}` })}>Open full size</button>
           <button type="button" className="btn p" onClick={closeModal}>Close</button>
         </>
       ),
@@ -331,6 +336,7 @@ export default function ScreenshotsPage() {
         </div>
       )}
       {canFlag && <div className="row"><button type="button" className="btn gh sm" onClick={() => router.push('/review')}>Open review queue <Icon name="arrow" size={13} /></button></div>}
+      {full && <Lightbox src={full.src} alt={full.alt} blur={blur} onClose={closeFull} />}
     </>
   );
 }

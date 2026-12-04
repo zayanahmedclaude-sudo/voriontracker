@@ -5,6 +5,7 @@ import { apiFetch } from '@/lib/api-client';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { LogLevel, Room, RoomEvent, Track, setLogLevel } from 'livekit-client';
 import { useAuthStore, canSendAlerts } from '@/store/auth';
+import Link from 'next/link';
 import { Icon, Chips, Pill, hm, useUI } from '@/components/ui';
 import { useTeam, sendMessage } from '@/lib/useTeam';
 import { useTeamDialogs } from '@/components/team';
@@ -423,7 +424,7 @@ export default function LiveMonitorPage() {
         const endTime = new Date().toISOString();
         const duration = Math.max(1, Math.round(durationMs / 1000));
         try {
-          const key = `live-recordings/${employeeId}/live-${Date.now()}.webm`;
+          const key = `live-recordings/${employeeId}/live-${recordingStartRef.current || Date.now()}-${duration}.webm`;
           const targetResponse = await apiFetch<Response>('/api/r2/client-upload', {
             method: 'POST',
             headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), 'Content-Type': 'application/json' },
@@ -452,6 +453,7 @@ export default function LiveMonitorPage() {
           if (!response.ok) {
             throw new Error(data?.error || 'Recording upload failed');
           }
+          toast('Recording saved. Find it under Live recordings.');
         } catch (error: any) {
           setRecordingError(error?.message || 'Recording upload failed');
         }
@@ -637,6 +639,7 @@ export default function LiveMonitorPage() {
                 {isRecording ? 'Stop recording' : 'Record clip'}
               </button>
               <button type="button" className="btn sm" disabled={!isStreaming} onClick={fullscreen}>Full screen</button>
+              <Link className="btn sm gh" href={`/recordings?userId=${encodeURIComponent(selectedEmployee.id)}`}>Recordings</Link>
             </div>
           </div>
         </section>
