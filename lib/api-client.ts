@@ -14,7 +14,29 @@ export class ApiError extends Error {
   }
 }
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL?.replace(/\/+$/, '') || '';
+const CONFIGURED_API_BASE_URL = process.env.NEXT_PUBLIC_API_URL?.replace(/\/+$/, '') || '';
+
+/**
+ * The dashboard is served on more than one domain (tracker.vorionsystems.com,
+ * tracker.hourkeepr.com). The session cookie is SameSite=Strict, so the browser
+ * must call the API host on the SAME site it was loaded from: tracker.X -> api.X.
+ * Server-side code and other hosts keep NEXT_PUBLIC_API_URL as configured.
+ */
+export function resolveApiBaseUrl(configured: string = CONFIGURED_API_BASE_URL): string {
+  if (!configured || typeof window === 'undefined') return configured;
+  const host = window.location.hostname;
+  if (!host.startsWith('tracker.')) return configured;
+  try {
+    const url = new URL(configured);
+    if (!url.hostname.startsWith('api.')) return configured;
+    url.hostname = `api.${host.slice('tracker.'.length)}`;
+    return url.toString().replace(/\/+$/, '');
+  } catch {
+    return configured;
+  }
+}
+
+const API_BASE_URL = resolveApiBaseUrl();
 
 export function buildApiUrl(path: string): string {
   if (!path) return API_BASE_URL || '/';

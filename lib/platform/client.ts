@@ -1,5 +1,7 @@
 'use client';
 
+import { resolveApiBaseUrl } from '@/lib/api-client';
+
 // Browser helper for the platform console. The staff session is an HttpOnly
 // cookie, so there is no token to pass; a 401 sends the person to sign-in.
 
@@ -14,7 +16,7 @@ export class PlatformError extends Error {
  * SameSite=Strict cookie is kept and sent; a redirect from the web host would
  * drop it, which sent people back to the login page after signing in.
  */
-export const platformApiUrl = (path: string) => `${(process.env.NEXT_PUBLIC_API_URL || '').replace(/\/+$/, '')}${path}`;
+export const platformApiUrl = (path: string) => `${resolveApiBaseUrl((process.env.NEXT_PUBLIC_API_URL || '').replace(/\/+$/, ''))}${path}`;
 
 export async function pfetch<T = any>(path: string, init: RequestInit & { json?: unknown } = {}): Promise<T> {
   const { json, headers, ...rest } = init;

@@ -246,7 +246,8 @@ async function runMigrations() {
       )
     `);
 
-    await pool.query(`CREATE INDEX IF NOT EXISTS idx_screenshots_employee ON screenshots(employee_id)`);
+    // idx_screenshots_employee (employee_id) was dropped in 20261228: idx_screenshots_employee_captured covers it.
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_screenshots_employee_captured ON screenshots(employee_id, captured_at)`);
     await pool.query(`CREATE INDEX IF NOT EXISTS idx_screenshots_time ON screenshots(captured_at DESC)`);
     const screenshotStorageColumns = await pool.query(`
       SELECT column_name
