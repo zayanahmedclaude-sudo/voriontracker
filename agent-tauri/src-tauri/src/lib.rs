@@ -63,6 +63,8 @@ pub fn run() {
     let supervised = args.iter().any(|a| a == "--supervised");
     let background = supervised || args.iter().any(|a| a == "--background");
     tracing::info!("[AGENT] starting v{} supervised={supervised}", config::app_version());
+    let stale_login_items = platform::remove_legacy_login_items();
+    if stale_login_items > 0 { tracing::info!("[AGENT] removed {stale_login_items} start-at-login entry(ies) left by the Vorion Tracker build"); }
 
     // Deny Task Manager / taskkill the right to end this process. Standard
     // users (employees) then get Access Denied; the only stop path is the

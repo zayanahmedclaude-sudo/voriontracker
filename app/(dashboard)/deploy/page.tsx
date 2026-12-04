@@ -1,8 +1,9 @@
 'use client';
 
 // Deploy the agent (prototype pDeploy). The Pulse script/email generators
-// arrive with the AI phase. Installer file names are the real build names
-// (agent-tauri/scripts/build-release.mjs publishes VorionTrackerSetup.exe).
+// arrive with the AI phase. The Windows installer name shown in commands is the
+// file the download link actually serves (agent-tauri/scripts/build-release.mjs
+// publishes HourKeeprTrackerSetup.exe, plus VorionTrackerSetup.exe for old links).
 // The enrollment code card (Phase 7.4 / D12) shows the code's last four
 // characters and rotates it; the plain code is shown once, right after.
 
@@ -15,19 +16,24 @@ import { Icon, Seg, Switch, initials, useUI } from '@/components/ui';
 import { sendMessage } from '@/lib/useTeam';
 
 type OS = 'Windows' | 'macOS' | 'Linux';
-const WINDOWS_INSTALLER = 'VorionTrackerSetup.exe';
+const WINDOWS_DOWNLOAD_URL = process.env.NEXT_PUBLIC_AGENT_WINDOWS_DOWNLOAD_URL || process.env.NEXT_PUBLIC_AGENT_WIN_URL;
+// The file name people end up with after downloading, so the commands match it.
+const WINDOWS_INSTALLER = (() => {
+  const name = decodeURIComponent((WINDOWS_DOWNLOAD_URL || '').split(/[?#]/)[0].split('/').pop() || '');
+  return /\.exe$/i.test(name) ? name : 'HourKeeprTrackerSetup.exe';
+})();
 type EnrollState = { migrated: boolean; hasCode: boolean; hint: string | null; required: boolean; rotatedAt: string | null; rotatedBy: string | null; canManage: boolean };
 const silentCmd = (code: string) => `${WINDOWS_INSTALLER} /S /ENROLL=${code}`;
 const fmtWhen = (iso: string | null) => (iso ? new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '');
 const URLS: Record<OS, string | undefined> = {
-  Windows: process.env.NEXT_PUBLIC_AGENT_WINDOWS_DOWNLOAD_URL || process.env.NEXT_PUBLIC_AGENT_WIN_URL,
+  Windows: WINDOWS_DOWNLOAD_URL,
   macOS: process.env.NEXT_PUBLIC_AGENT_MAC_URL,
   Linux: process.env.NEXT_PUBLIC_AGENT_LINUX_URL,
 };
 const INFO: Record<OS, { sub: string; steps: string[]; cmd: string }> = {
   Windows: { sub: 'Windows 10 and 11 · 64-bit · .exe installer', steps: ['Download the installer package.', 'Run setup with administrator access.', 'Sign in and let the device sync.'], cmd: `Start-Process .\\${WINDOWS_INSTALLER}` },
-  macOS: { sub: 'Apple silicon and Intel · .dmg package', steps: ['Download the .dmg package.', 'Move the app to Applications.', 'Grant screen-recording permission after launch.'], cmd: 'open /Volumes/VorionAgent/VorionAgent.app' },
-  Linux: { sub: 'Ubuntu and Debian · .deb package', steps: ['Download the .deb package.', 'Install it with your package manager.', 'Sign in and let the device sync.'], cmd: 'sudo dpkg -i vorion-agent.deb' },
+  macOS: { sub: 'Apple silicon and Intel · .dmg package', steps: ['Download the .dmg package.', 'Move the app to Applications.', 'Grant screen-recording permission after launch.'], cmd: 'open "/Volumes/HourKeepr Tracker/HourKeepr Tracker.app"' },
+  Linux: { sub: 'Ubuntu and Debian · .deb package', steps: ['Download the .deb package.', 'Install it with your package manager.', 'Sign in and let the device sync.'], cmd: 'sudo dpkg -i hourkeepr-tracker.deb' },
 };
 
 export default function DeployPage() {

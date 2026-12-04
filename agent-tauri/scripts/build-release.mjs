@@ -4,10 +4,13 @@
 //      generate-embedded-config.cjs did for Electron)
 //   2. publishes and signs VorionSupervisor.exe
 //   3. builds the signed NSIS installer and updater signature
-//   4. writes latest.json for GitHub Releases (VorionDevTeam/tracker-download)
+//   4. writes HourKeeprTrackerSetup.exe (+ the legacy VorionTrackerSetup.exe
+//      name), latest.json and latest.yml for GitHub Releases
+//      (VorionDevTeam/tracker-download)
 //
-// Required env: VORION_SIGN_PASSWORD, TAURI_SIGNING_PRIVATE_KEY_PASSWORD
-// Optional: VORION_SIGN_PFX, TAURI_SIGNING_PRIVATE_KEY(_PATH)
+// Signing: VORION_SIGN_PASSWORD for the PFX, or the Vorion Systems
+// certificate installed in the Windows store (see sign-file.ps1). The updater
+// key has no password. Optional: VORION_SIGN_PFX, TAURI_SIGNING_PRIVATE_KEY(_PATH)
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -87,22 +90,29 @@ run('npx', ['tauri', 'build', '--bundles', 'nsis', ...(fast ? ['--', '--profile'
 const conf = JSON.parse(fs.readFileSync(path.join(root, 'src-tauri', 'tauri.conf.json'), 'utf8'));
 // Matches src-tauri/.cargo/config.toml (short path avoids MAX_PATH issues).
 const nsisDir = `C:/vorion-build/target/${fast ? 'release-fast' : 'release'}/bundle/nsis`;
+// The output folder keeps installers from earlier builds (other versions, and
+// the pre-rename "Vorion Tracker_…" name): take exactly this build's.
+const bundleName = `${conf.productName}_${conf.version}_x64-setup.exe`;
 if (fast) {
-  const setup = fs.readdirSync(nsisDir).find((f) => f.endsWith(`_${conf.version}_x64-setup.exe`));
-  if (!setup) throw new Error(`No installer found in ${nsisDir}`);
-  fs.copyFileSync(path.join(nsisDir, setup), path.join(nsisDir, 'VorionTrackerSetup-TEST.exe'));
-  console.log(`\n[build] Test installer: ${nsisDir}/VorionTrackerSetup-TEST.exe\n(No latest.json/latest.yml written: test builds are not for release.)`);
+  const setup = fs.existsSync(path.join(nsisDir, bundleName)) ? bundleName : null;
+  if (!setup) throw new Error(`No installer ${bundleName} in ${nsisDir}`);
+  fs.copyFileSync(path.join(nsisDir, setup), path.join(nsisDir, 'HourKeeprTrackerSetup-TEST.exe'));
+  console.log(`\n[build] Test installer: ${nsisDir}/HourKeeprTrackerSetup-TEST.exe\n(No latest.json/latest.yml written: test builds are not for release.)`);
   process.exit(0);
 }
-// The output folder keeps installers from earlier versions: take this version's.
-const installer = fs.readdirSync(nsisDir).find((f) => f.endsWith(`_${conf.version}_x64-setup.exe`));
+const installer = fs.existsSync(path.join(nsisDir, bundleName)) ? bundleName : null;
 const sigFile = installer && path.join(nsisDir, `${installer}.sig`);
 if (!installer || !fs.existsSync(sigFile)) throw new Error('Installer or updater signature missing; is TAURI_SIGNING_PRIVATE_KEY set?');
-const publishedName = 'VorionTrackerSetup.exe';
+const publishedName = 'HourKeeprTrackerSetup.exe';
+// Same installer under the pre-rename name: download links that end in
+// /releases/latest/download/VorionTrackerSetup.exe (the Deploy page's
+// NEXT_PUBLIC_AGENT_WINDOWS_DOWNLOAD_URL, older docs) keep working.
+const legacyName = 'VorionTrackerSetup.exe';
 fs.copyFileSync(path.join(nsisDir, installer), path.join(nsisDir, publishedName));
+fs.copyFileSync(path.join(nsisDir, installer), path.join(nsisDir, legacyName));
 const manifest = {
   version: conf.version,
-  notes: `Vorion Tracker ${conf.version}`,
+  notes: `HourKeepr Tracker ${conf.version}`,
   pub_date: new Date().toISOString(),
   platforms: {
     'windows-x86_64': {
@@ -132,4 +142,4 @@ const yml = [
   '',
 ].join('\n');
 fs.writeFileSync(path.join(nsisDir, 'latest.yml'), yml);
-console.log(`\n[build] Release files in ${nsisDir}:\n  ${publishedName}\n  latest.json  (Tauri updater)\n  latest.yml   (lets existing Electron agents migrate)\nUpload all three to the GitHub release tagged v${conf.version}.`);
+console.log(`\n[build] Release files in ${nsisDir}:\n  ${publishedName}\n  ${legacyName}  (same file, keeps old download links working)\n  latest.json  (Tauri updater)\n  latest.yml   (lets existing Electron agents migrate)\nUpload all four to the GitHub release tagged v${conf.version}.`);

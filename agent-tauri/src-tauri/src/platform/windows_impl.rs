@@ -363,6 +363,42 @@ pub fn set_pac_url(url: Option<&str>) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Removes this user's "start at login" entries that the Electron agent
+/// created for the pre-rename exe (…\Vorion Tracker\Vorion Tracker.exe). The
+/// supervisor service starts the agent now; the old entries point at a file
+/// the upgrade removed. Returns how many were removed.
+pub fn remove_legacy_login_items() -> usize {
+    use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE};
+    use winreg::RegKey;
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let Ok(run) = hkcu.open_subkey_with_flags(r"Software\Microsoft\Windows\CurrentVersion\Run", KEY_READ | KEY_SET_VALUE) else { return 0 };
+    let stale: Vec<String> = run.enum_values().flatten()
+        .filter(|(_, v)| is_legacy_login_command(&v.to_string()))
+        .map(|(name, _)| name)
+        .collect();
+    let approved = hkcu.open_subkey_with_flags(r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run", KEY_SET_VALUE).ok();
+    let mut removed = 0;
+    for name in stale {
+        if run.delete_value(&name).is_ok() { removed += 1; }
+        if let Some(k) = &approved { let _ = k.delete_value(&name); }
+    }
+    removed
+}
+
+fn is_legacy_login_command(command: &str) -> bool {
+    command.to_ascii_lowercase().contains(r"\vorion tracker\vorion tracker.exe")
+}
+
+#[cfg(test)]
+mod legacy_login_tests {
+    #[test]
+    fn matches_only_the_old_electron_exe() {
+        assert!(super::is_legacy_login_command(r#""C:\Program Files\Vorion Tracker\Vorion Tracker.exe" --hidden"#));
+        assert!(!super::is_legacy_login_command(r#""C:\Program Files\HourKeepr Tracker\HourKeepr Tracker.exe""#));
+        assert!(!super::is_legacy_login_command(r"C:\Windows\System32\OneDrive.exe"));
+    }
+}
+
 /// True when the Windows taskbar uses the light theme (Settings >
 /// Personalization > Colors > "Choose your default Windows mode").
 pub fn taskbar_is_light() -> bool {

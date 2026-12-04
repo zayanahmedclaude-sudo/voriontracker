@@ -1,4 +1,4 @@
-//! `Vorion Tracker.exe --enroll` (HourKeepr): the first-install enrollment screen, run by
+//! `HourKeepr Tracker.exe --enroll`: the first-install enrollment screen, run by
 //! the (elevated) installer. Collects the employee name, the company's enrollment
 //! code and the server URL, runs `VorionSupervisor.exe --install`, and shows
 //! progress while an administrator approves the device in Dashboard > Devices.

@@ -1,6 +1,11 @@
-; Vorion Tracker NSIS hooks for the Tauri installer.
+; HourKeepr Tracker NSIS hooks for the Tauri installer.
 ; Port of agent/scripts/installer.nsh (electron-builder) plus the one-time
-; migration from the Electron build.
+; migration from earlier builds installed as "Vorion Tracker":
+;   - the Electron agent (<= 1.2.0) in C:\Program Files\Vorion Tracker
+;   - Tauri 2.0.x test builds in the same folder
+; Both are removed in place while the device enrollment and pending
+; screenshots (ProgramData\VorionTracker) are kept, so employees do not have
+; to enroll again.
 ;
 ; Command-line options (unchanged):
 ;   /DEVICETOKEN=<token>   pre-approved device token (or env VORION_DEVICE_TOKEN)
@@ -21,9 +26,27 @@ Var VorionServerUrl
 Var VorionEmployeeName
 Var VorionEnrollCode
 Var VorionHadService
+Var LegacyDir
 
+; Internal names kept from the Vorion build so upgrades find the running
+; service and its stored enrollment.
 !define VORION_SERVICE_KEY "SYSTEM\CurrentControlSet\Services\VorionTrackerSupervisor"
 !define VORION_LEGACY_UNINSTALLER "Uninstall Vorion Tracker.exe"
+!define LEGACY_NAME "Vorion Tracker"
+
+; Stops the supervisor service (and the agent it guards) through whichever
+; supervisor binary is found first. "--prepare-update" keeps the enrollment.
+!macro HK_PREPARE_UPDATE_IN DIR
+  ${If} ${FileExists} "${DIR}\VorionSupervisor.exe"
+    nsExec::ExecToStack /TIMEOUT=120000 '"${DIR}\VorionSupervisor.exe" --prepare-update'
+    Pop $R2
+    Pop $R5
+  ${ElseIf} ${FileExists} "${DIR}\resources\VorionSupervisor.exe"
+    nsExec::ExecToStack /TIMEOUT=120000 '"${DIR}\resources\VorionSupervisor.exe" --prepare-update'
+    Pop $R2
+    Pop $R5
+  ${EndIf}
+!macroend
 
 !macro NSIS_HOOK_PREINSTALL
   ${GetParameters} $R0
@@ -42,25 +65,17 @@ Var VorionHadService
   ${EndIf}
 
   ReadRegStr $VorionHadService HKLM "${VORION_SERVICE_KEY}" "ImagePath"
+  StrCpy $LegacyDir "$PROGRAMFILES64\${LEGACY_NAME}"
 
-  ; Stop the running supervisor service (which also stops the agent it guards),
-  ; so their locked .exe files can be overwritten. "--prepare-update" preserves
-  ; the device enrollment and pending screenshots (both in ProgramData, not
-  ; $INSTDIR). Both the Electron (resources\) and Tauri ($INSTDIR\) supervisor
-  ; builds support this flag. The installer is elevated, so it succeeds.
-  ${If} ${FileExists} "$INSTDIR\VorionSupervisor.exe"
-    nsExec::ExecToStack /TIMEOUT=120000 '"$INSTDIR\VorionSupervisor.exe" --prepare-update'
-    Pop $R2
-    Pop $R5
-  ${ElseIf} ${FileExists} "$INSTDIR\resources\VorionSupervisor.exe"
-    nsExec::ExecToStack /TIMEOUT=120000 '"$INSTDIR\resources\VorionSupervisor.exe" --prepare-update'
-    Pop $R2
-    Pop $R5
+  ; Stop the running supervisor service so locked .exe files can be replaced.
+  ; It may live in this install folder or in the pre-rename folder.
+  !insertmacro HK_PREPARE_UPDATE_IN "$INSTDIR"
+  ${If} $LegacyDir != $INSTDIR
+    !insertmacro HK_PREPARE_UPDATE_IN "$LegacyDir"
   ${EndIf}
   Sleep 1500
 
-  ; One-time migration: remove the Electron build in place, keeping the
-  ; enrollment ("--updated" makes its uninstaller preserve the service data).
+  ; Electron build in this folder (an install that kept the old folder).
   ${If} ${FileExists} "$INSTDIR\${VORION_LEGACY_UNINSTALLER}"
     DetailPrint "Removing the previous Vorion Tracker (Electron) build..."
     ExecWait '"$INSTDIR\${VORION_LEGACY_UNINSTALLER}" /S --updated _?=$INSTDIR' $R2
@@ -74,23 +89,50 @@ Var VorionHadService
     Delete "$INSTDIR\LICENSE*"
     Delete "$INSTDIR\vk_swiftshader_icd.json"
   ${EndIf}
+
+  ; Pre-rename folder (C:\Program Files\Vorion Tracker): remove the Electron
+  ; agent or a Tauri 2.0.x build in place, keeping the enrollment, then the
+  ; folder and the old shortcuts.
+  ${If} $LegacyDir != $INSTDIR
+  ${AndIf} ${FileExists} "$LegacyDir\*.*"
+    ${If} ${FileExists} "$LegacyDir\${VORION_LEGACY_UNINSTALLER}"
+      DetailPrint "Removing the previous Vorion Tracker (Electron) build..."
+      ExecWait '"$LegacyDir\${VORION_LEGACY_UNINSTALLER}" /S --updated _?=$LegacyDir' $R2
+    ${EndIf}
+    ${If} ${FileExists} "$LegacyDir\uninstall.exe"
+      DetailPrint "Removing the previous Vorion Tracker build..."
+      ; /UPDATE: its uninstall hook runs --prepare-update (keeps enrollment).
+      ExecWait '"$LegacyDir\uninstall.exe" /S /UPDATE _?=$LegacyDir' $R2
+    ${EndIf}
+    RMDir /r "$LegacyDir"
+    ; Shortcuts the old builds leave behind in update mode.
+    Delete "$DESKTOP\${LEGACY_NAME}.lnk"
+    Delete "$SMPROGRAMS\${LEGACY_NAME}.lnk"
+    Delete "$SMPROGRAMS\${LEGACY_NAME}\${LEGACY_NAME}.lnk"
+    Delete "$SMPROGRAMS\${LEGACY_NAME}\Stop ${LEGACY_NAME}.lnk"
+    Delete "$SMPROGRAMS\${LEGACY_NAME}\Stop ${LEGACY_NAME} (administrator).lnk"
+    Delete "$SMPROGRAMS\${LEGACY_NAME}\Start ${LEGACY_NAME} (administrator).lnk"
+    Delete "$SMPROGRAMS\${LEGACY_NAME}\Stop HourKeepr (administrator).lnk"
+    Delete "$SMPROGRAMS\${LEGACY_NAME}\Start HourKeepr (administrator).lnk"
+    RMDir "$SMPROGRAMS\${LEGACY_NAME}"
+  ${EndIf}
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
-  ; Trust Vorion's code-signing certificate on this managed computer so the
-  ; signed binaries validate (Root: chain, TrustedPublisher: signer).
+  ; Trust the HourKeepr code-signing certificate on this managed computer so
+  ; the signed binaries validate (Root: chain, TrustedPublisher: signer).
   nsExec::ExecToStack '"$SYSDIR\certutil.exe" -addstore -f "Root" "$INSTDIR\VorionPublic.cer"'
   Pop $R2
   Pop $R5
   ${If} $R2 != 0
-    MessageBox MB_ICONSTOP "Could not install the Vorion root certificate:$\r$\n$R5"
+    MessageBox MB_ICONSTOP "Could not install the HourKeepr code-signing certificate:$\r$\n$R5"
     Abort
   ${EndIf}
   nsExec::ExecToStack '"$SYSDIR\certutil.exe" -addstore -f "TrustedPublisher" "$INSTDIR\VorionPublic.cer"'
   Pop $R2
   Pop $R5
   ${If} $R2 != 0
-    MessageBox MB_ICONSTOP "Could not trust the Vorion software publisher:$\r$\n$R5"
+    MessageBox MB_ICONSTOP "Could not trust the HourKeepr software publisher:$\r$\n$R5"
     Abort
   ${EndIf}
 
@@ -114,7 +156,8 @@ Var VorionHadService
     ${EndIf}
   ${Else}
     ; Upgrade or unattended install: reuse the stored enrollment, or the
-    ; token / employee name passed on the command line.
+    ; token / employee name passed on the command line. --install re-creates
+    ; the service pointing at this folder's agent.
     ${If} $VorionDeviceToken != ""
       System::Call 'Kernel32::SetEnvironmentVariable(t "VORION_DEVICE_TOKEN", t "$VorionDeviceToken") i .R4'
     ${EndIf}
@@ -130,27 +173,21 @@ Var VorionHadService
     StrCpy $VorionDeviceToken ""
     StrCpy $VorionEnrollCode ""
     ${If} $R2 != 0
-      MessageBox MB_ICONSTOP "Vorion supervisor installation failed:$\r$\n$R5"
+      MessageBox MB_ICONSTOP "HourKeepr supervisor installation failed:$\r$\n$R5"
       Abort
     ${EndIf}
   ${EndIf}
 
   ; Administrator shortcuts. "Stop" asks for an administrator user name and
   ; password; "Start" re-enables the service after an approved stop.
-  ; The folder keeps its install-time name (startMenuFolder); the shortcuts
-  ; carry the HourKeepr name. Pre-rebrand shortcuts are removed on upgrade.
-  CreateDirectory "$SMPROGRAMS\Vorion Tracker"
-  Delete "$SMPROGRAMS\Vorion Tracker\Stop Vorion Tracker (administrator).lnk"
-  Delete "$SMPROGRAMS\Vorion Tracker\Start Vorion Tracker (administrator).lnk"
-  CreateShortCut "$SMPROGRAMS\Vorion Tracker\Stop HourKeepr (administrator).lnk" "$INSTDIR\VorionSupervisor.exe" "--stop"
-  CreateShortCut "$SMPROGRAMS\Vorion Tracker\Start HourKeepr (administrator).lnk" "$INSTDIR\VorionSupervisor.exe" "--start"
+  CreateDirectory "$SMPROGRAMS\${STARTMENUFOLDER}"
+  CreateShortCut "$SMPROGRAMS\${STARTMENUFOLDER}\Stop HourKeepr (administrator).lnk" "$INSTDIR\VorionSupervisor.exe" "--stop"
+  CreateShortCut "$SMPROGRAMS\${STARTMENUFOLDER}\Start HourKeepr (administrator).lnk" "$INSTDIR\VorionSupervisor.exe" "--start"
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
-  Delete "$SMPROGRAMS\Vorion Tracker\Stop HourKeepr (administrator).lnk"
-  Delete "$SMPROGRAMS\Vorion Tracker\Start HourKeepr (administrator).lnk"
-  Delete "$SMPROGRAMS\Vorion Tracker\Stop Vorion Tracker (administrator).lnk"
-  Delete "$SMPROGRAMS\Vorion Tracker\Start Vorion Tracker (administrator).lnk"
+  Delete "$SMPROGRAMS\${STARTMENUFOLDER}\Stop HourKeepr (administrator).lnk"
+  Delete "$SMPROGRAMS\${STARTMENUFOLDER}\Start HourKeepr (administrator).lnk"
   ${If} $UpdateMode = 1
     ; Replacing binaries: keep enrollment and pending screenshots.
     ExecWait '"$INSTDIR\VorionSupervisor.exe" --prepare-update' $R2

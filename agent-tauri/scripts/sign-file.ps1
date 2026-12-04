@@ -54,7 +54,7 @@ if (-not $signtool) { throw 'signtool.exe not found. Install "Windows SDK Signin
 
 # Up to three attempts: timestamp servers occasionally time out.
 for ($i = 1; $i -le 3; $i++) {
-  & $signtool sign @signArgs /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /d 'HourKeepr' /du 'https://vorionsystems.com' $Path
+  & $signtool sign @signArgs /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /d 'HourKeepr Tracker' /du 'https://hourkeepr.com' $Path
   if ($LASTEXITCODE -eq 0) { exit 0 }
   Start-Sleep -Seconds (5 * $i)
 }
