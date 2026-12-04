@@ -33,7 +33,7 @@ pub fn supervisor_exe() -> Option<PathBuf> {
 /// error string only when the prompt could not be launched at all.
 pub fn request_admin_stop() -> Result<(), String> {
     let Some(exe) = supervisor_exe() else {
-        return Err("The Shiftora supervisor service is not installed on this computer.".into());
+        return Err("The HourKeepr supervisor service is not installed on this computer.".into());
     };
     let mut cmd = std::process::Command::new(exe);
     cmd.arg("--stop");

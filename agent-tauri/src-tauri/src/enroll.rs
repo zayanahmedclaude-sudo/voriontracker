@@ -1,4 +1,4 @@
-//! `Vorion Tracker.exe --enroll` (Shiftora): the first-install enrollment screen, run by
+//! `Vorion Tracker.exe --enroll` (HourKeepr): the first-install enrollment screen, run by
 //! the (elevated) installer. Collects the employee name, the company's enrollment
 //! code and the server URL, runs `VorionSupervisor.exe --install`, and shows
 //! progress while an administrator approves the device in Dashboard > Devices.
@@ -42,7 +42,7 @@ async fn enroll_device(app: tauri::AppHandle, employee_name: String, server: Str
     let server = server.trim().to_string();
     let code = normalize_code(enrollment_code.as_deref().unwrap_or(""));
     if name.is_empty() || name.len() > 120 { return Ok(json!({ "ok": false, "error": "Enter the employee name for this computer." })); }
-    if server.is_empty() { return Ok(json!({ "ok": false, "error": "Enter the Shiftora server URL." })); }
+    if server.is_empty() { return Ok(json!({ "ok": false, "error": "Enter the HourKeepr server URL." })); }
     if code.len() > 64 { return Ok(json!({ "ok": false, "error": "That company code is too long. Copy it again from your admin." })); }
     let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())).unwrap_or_default();
     let supervisor = exe_dir.join("VorionSupervisor.exe");
@@ -56,7 +56,7 @@ async fn enroll_device(app: tauri::AppHandle, employee_name: String, server: Str
     { cmd.creation_flags(0x0800_0000); } // CREATE_NO_WINDOW
     let mut child = match cmd.spawn() {
         Ok(c) => c,
-        Err(e) => return Ok(json!({ "ok": false, "error": format!("Could not start the Shiftora supervisor service: {e}") })),
+        Err(e) => return Ok(json!({ "ok": false, "error": format!("Could not start the HourKeepr supervisor service: {e}") })),
     };
     // Stream the supervisor's progress lines to the screen, and keep the last
     // one: on failure it carries the server's reason (e.g. an invalid code).
@@ -104,7 +104,8 @@ pub fn run(args: &[String]) -> ! {
         .invoke_handler(tauri::generate_handler![enroll_defaults, enroll_device, enroll_finish])
         .setup(|app| {
             WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html#enroll".into()))
-                .title("Shiftora setup")
+                .title("HourKeepr setup")
+                .background_color(if crate::platform::apps_use_light_theme() { tauri::window::Color(0xF6, 0xF7, 0xF3, 0xFF) } else { tauri::window::Color(0x0C, 0x0F, 0x14, 0xFF) })
                 .inner_size(440.0, 600.0)
                 .resizable(false)
                 .maximizable(false)

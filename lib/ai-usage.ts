@@ -7,7 +7,7 @@
 // isMissingSchema() and show "migration needed" until it is applied.
 
 import { queryRows, wsId } from './db';
-import { createBlockedWebsite, deleteBlockedWebsite } from './security';
+import { createBlockedWebsite, deleteBlockedWebsite, normalizeBlockedDomain } from './security';
 import { notifyPolicyChanged } from './policy-notify';
 import { currentWorkspaceId } from './tenant-context';
 
@@ -129,7 +129,9 @@ export async function syncToolWebsiteBlocks(tool: Pick<AiTool, 'id' | 'name' | '
     if (e?.code === '42P01') return [] as any[]; // website blocks never set up yet
     throw e;
   });
-  const want = new Set(tool.status === 'blocked' ? tool.domains : []);
+  // Same form createBlockedWebsite stores ("www.perplexity.ai" -> "perplexity.ai"),
+  // so the comparison below does not delete and re-add rows on every sync.
+  const want = new Set((tool.status === 'blocked' ? tool.domains : []).map(normalizeBlockedDomain).filter(Boolean));
   for (const row of mine) {
     if (want.has(row.domain)) { want.delete(row.domain); continue; }
     if (await deleteBlockedWebsite(String(row.id))) result.removed.push(row.domain);

@@ -1,11 +1,13 @@
 //! System tray. There is deliberately no plain "Quit": stopping the tracker
 //! requires Windows administrator credentials.
 //!
-//! The icon carries a small status dot (drawn at runtime over the app icon)
-//! and the tooltip and menu follow the agent state: tracking, paused / on
-//! break, offline, or not tracking.
+//! The icon is the HourKeepr hourglass whose lower glass is the status light
+//! (brand kit 02 App icons/tray-*): Daylight while recording, amber on break
+//! or paused, grey when not recording. The window's taskbar button shows the
+//! same state on the app-icon tile. Tooltip and menu follow the agent state.
 
 use crate::agent::Agent;
+use crate::mark::{self, MarkState};
 use crate::state::Status;
 use parking_lot::Mutex;
 use std::sync::Arc;
@@ -15,18 +17,22 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Manager};
 
 pub const TRAY_ID: &str = "vorion-tray";
+pub const BRAND: &str = "HourKeepr";
+/// Tray bitmap size; Windows scales it to the taskbar's DPI.
+const TRAY_PX: u32 = 32;
+/// Taskbar-button (window) icon size.
+const WINDOW_PX: u32 = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TrayState { Off, Tracking, Paused, Offline }
 
 impl TrayState {
-    /// Dot colour (RGB). Matches the window's pill colours.
-    fn color(self) -> [u8; 3] {
+    fn mark(self) -> MarkState {
         match self {
-            TrayState::Tracking => [0x5B, 0xE4, 0x9B],
-            TrayState::Paused => [0xFF, 0xC6, 0x5C],
-            TrayState::Offline => [0xFF, 0x8A, 0x8A],
-            TrayState::Off => [0x8A, 0x93, 0xA5],
+            // Offline still records on this computer and syncs later.
+            TrayState::Tracking | TrayState::Offline => MarkState::Recording,
+            TrayState::Paused => MarkState::Break,
+            TrayState::Off => MarkState::Offline,
         }
     }
 }
@@ -38,6 +44,8 @@ struct View {
     tooltip: String,
     /// None: no work session (break item disabled). Some(true): on break.
     on_break: Option<bool>,
+    /// The taskbar uses the light theme (tray strokes switch to dark ink).
+    light: bool,
 }
 
 /// Last view applied to the tray, so frequent status broadcasts only touch
@@ -46,41 +54,43 @@ static LAST: Mutex<Option<View>> = Mutex::new(None);
 
 fn view_of(agent: &Agent) -> View {
     let s = agent.st.lock();
-    let who = if s.user_name.is_empty() { String::new() } else { format!(" — {}", s.user_name) };
+    let who = if s.user_name.is_empty() { String::new() } else { format!(" · {}", s.user_name) };
     let signed_in = !s.token.is_empty();
     let (state, label) = if s.monitoring_active && signed_in && s.heartbeat_failing {
-        (TrayState::Offline, "● Offline · saving on this computer".to_string())
+        (TrayState::Offline, "Offline · saving on this computer".to_string())
     } else if !s.monitoring_active {
-        (TrayState::Off, "○ Not tracking".to_string())
+        (TrayState::Off, "Not recording".to_string())
     } else if s.work_session_active && s.status == Status::Break {
-        (TrayState::Paused, "● On break · tracking paused".to_string())
+        (TrayState::Paused, "On break · recording paused".to_string())
     } else if s.work_session_active && s.system_locked {
-        (TrayState::Paused, "● Paused · screen locked".to_string())
+        (TrayState::Paused, "Paused · screen locked".to_string())
     } else if s.work_session_active && s.status == Status::Idle {
-        (TrayState::Tracking, format!("● Idle{who}"))
+        (TrayState::Tracking, format!("Idle{who}"))
     } else if s.work_session_active {
-        (TrayState::Tracking, format!("● Tracking{who}"))
+        (TrayState::Tracking, format!("Recording{who}"))
     } else if signed_in {
-        (TrayState::Off, "○ Not checked in".to_string())
+        (TrayState::Off, "Not checked in".to_string())
     } else {
-        (TrayState::Off, "○ Not signed in".to_string())
+        (TrayState::Off, "Not signed in".to_string())
     };
-    let tooltip = match state {
-        TrayState::Tracking if s.status == Status::Idle => "Shiftora · Idle".to_string(),
-        TrayState::Tracking => "Shiftora · Tracking".to_string(),
-        TrayState::Paused if s.status == Status::Break => "Shiftora · On break".to_string(),
-        TrayState::Paused => "Shiftora · Paused".to_string(),
-        TrayState::Offline => "Shiftora · Offline".to_string(),
-        TrayState::Off if signed_in => "Shiftora · Not checked in".to_string(),
-        TrayState::Off => "Shiftora · Not tracking".to_string(),
+    let status = match state {
+        TrayState::Tracking if s.status == Status::Idle => "Idle",
+        TrayState::Tracking => "Recording",
+        TrayState::Paused if s.status == Status::Break => "On break",
+        TrayState::Paused => "Paused",
+        TrayState::Offline => "Offline",
+        TrayState::Off if signed_in => "Not checked in",
+        TrayState::Off => "Not recording",
     };
+    let tooltip = format!("{BRAND} · {status}");
     let on_break = (s.work_session_active && !s.session_id.is_empty()).then_some(s.status == Status::Break);
-    View { state, label, tooltip, on_break }
+    drop(s);
+    View { state, label, tooltip, on_break, light: crate::platform::taskbar_is_light() }
 }
 
 fn build_menu(app: &AppHandle, view: &View) -> tauri::Result<Menu<tauri::Wry>> {
     let status = MenuItem::with_id(app, "status", &view.label, false, None::<&str>)?;
-    let open = MenuItem::with_id(app, "open", "Open Shiftora", true, None::<&str>)?;
+    let open = MenuItem::with_id(app, "open", format!("Open {BRAND}"), true, None::<&str>)?;
     let break_label = if view.on_break == Some(true) { "End break" } else { "Start break" };
     let brk = MenuItem::with_id(app, "break", break_label, view.on_break.is_some(), None::<&str>)?;
     let updates = MenuItem::with_id(app, "updates", "Check for updates", true, None::<&str>)?;
@@ -96,35 +106,18 @@ fn build_menu(app: &AppHandle, view: &View) -> tauri::Result<Menu<tauri::Wry>> {
     ])
 }
 
-/// The app icon with a status dot in the bottom-right corner.
-fn icon_for(app: &AppHandle, state: TrayState) -> Option<Image<'static>> {
-    let base = app.default_window_icon()?;
-    let (w, h) = (base.width(), base.height());
-    let mut rgba = base.rgba().to_vec();
-    if w == 0 || h == 0 || rgba.len() != (w * h * 4) as usize { return Some(Image::new_owned(rgba, w, h)); }
-    let size = w.min(h) as f32;
-    let r = size * 0.25; // dot radius
-    let ring = (size * 0.07).max(1.0); // dark outline so the dot reads on any taskbar
-    let (cx, cy) = (w as f32 - r - ring, h as f32 - r - ring);
-    let fill = state.color();
-    let outline = [0x0C_u8, 0x0F, 0x14];
-    for y in 0..h {
-        for x in 0..w {
-            let d = ((x as f32 + 0.5 - cx).powi(2) + (y as f32 + 0.5 - cy).powi(2)).sqrt();
-            let outer = (r + ring + 0.5 - d).clamp(0.0, 1.0);
-            if outer <= 0.0 { continue; }
-            let inner = (r + 0.5 - d).clamp(0.0, 1.0);
-            let i = ((y * w + x) * 4) as usize;
-            let px = &mut rgba[i..i + 4];
-            // Outline first, then the coloured dot over it (both antialiased).
-            for k in 0..3 {
-                let with_ring = px[k] as f32 * (1.0 - outer) + outline[k] as f32 * outer;
-                px[k] = (with_ring * (1.0 - inner) + fill[k] as f32 * inner).round() as u8;
-            }
-            px[3] = (px[3] as f32 + (255.0 - px[3] as f32) * outer).round() as u8;
-        }
-    }
-    Some(Image::new_owned(rgba, w, h))
+fn tray_icon(state: TrayState, light: bool) -> Image<'static> {
+    Image::new_owned(mark::render(TRAY_PX, state.mark(), light, false), TRAY_PX, TRAY_PX)
+}
+
+fn window_icon(state: TrayState) -> Image<'static> {
+    Image::new_owned(mark::render(WINDOW_PX, state.mark(), false, true), WINDOW_PX, WINDOW_PX)
+}
+
+/// Taskbar icon for the tracker window in the current state (window.rs
+/// applies it when the window opens).
+pub fn current_window_icon() -> Image<'static> {
+    window_icon(LAST.lock().as_ref().map(|v| v.state).unwrap_or(TrayState::Off))
 }
 
 fn toggle_break(app: &AppHandle) {
@@ -135,16 +128,23 @@ fn toggle_break(app: &AppHandle) {
         let r = a.change_break(start).await;
         if !r.get("ok").and_then(serde_json::Value::as_bool).unwrap_or(false) {
             let msg = r.get("error").and_then(serde_json::Value::as_str).unwrap_or("The break could not be changed.").to_string();
-            crate::notify::toast(&a, "Shiftora", &msg);
+            crate::notify::toast(&a, BRAND, &msg);
         }
         refresh(&a);
     });
 }
 
 pub fn create(app: &AppHandle) -> tauri::Result<()> {
-    let view = View { state: TrayState::Off, label: "○ Not tracking".into(), tooltip: "Shiftora · Not tracking".into(), on_break: None };
+    let view = View {
+        state: TrayState::Off,
+        label: "Not recording".into(),
+        tooltip: format!("{BRAND} · Not recording"),
+        on_break: None,
+        light: crate::platform::taskbar_is_light(),
+    };
     let menu = build_menu(app, &view)?;
-    let mut builder = TrayIconBuilder::with_id(TRAY_ID)
+    TrayIconBuilder::with_id(TRAY_ID)
+        .icon(tray_icon(view.state, view.light))
         .tooltip(&view.tooltip)
         .menu(&menu)
         .show_menu_on_left_click(false)
@@ -170,14 +170,14 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
             if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
                 crate::window::show(tray.app_handle());
             }
-        });
-    if let Some(icon) = icon_for(app, view.state) { builder = builder.icon(icon); }
-    builder.build(app)?;
+        })
+        .build(app)?;
     *LAST.lock() = Some(view);
     Ok(())
 }
 
-/// Brings the tray in line with the agent state. Cheap when nothing changed.
+/// Brings the tray (and the window's taskbar icon) in line with the agent
+/// state. Cheap when nothing changed.
 pub fn refresh(agent: &Agent) {
     let view = view_of(agent);
     if LAST.lock().as_ref() == Some(&view) { return; }
@@ -188,8 +188,12 @@ pub fn refresh(agent: &Agent) {
         if previous.as_ref() == Some(&view) { return; }
         if let Ok(menu) = build_menu(&app, &view) { let _ = tray.set_menu(Some(menu)); }
         let _ = tray.set_tooltip(Some(&view.tooltip));
-        if previous.map(|p| p.state) != Some(view.state) {
-            if let Some(icon) = icon_for(&app, view.state) { let _ = tray.set_icon(Some(icon)); }
+        let (old_state, old_light) = previous.as_ref().map(|p| (Some(p.state), p.light)).unwrap_or((None, false));
+        if old_state != Some(view.state) || old_light != view.light {
+            let _ = tray.set_icon(Some(tray_icon(view.state, view.light)));
+        }
+        if old_state != Some(view.state) {
+            if let Some(w) = app.get_webview_window(crate::window::MAIN) { let _ = w.set_icon(window_icon(view.state)); }
         }
         *LAST.lock() = Some(view);
     });

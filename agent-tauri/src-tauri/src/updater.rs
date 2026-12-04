@@ -118,7 +118,7 @@ pub async fn check(agent: &Arc<Agent>, manual: bool) -> Value {
             tracing::info!("[UPDATER] update downloaded: {version}");
             agent.emit("updater:downloaded", merge(u.status(), json!({ "version": version })));
             // Background downloads never restart an active shift.
-            crate::notify::toast(agent, "Shiftora update ready", &format!("Version {version} has downloaded. Open the tracker when you are ready to update. Your device registration will be kept."));
+            crate::notify::toast(agent, "HourKeepr update ready", &format!("Version {version} has downloaded. Open the tracker when you are ready to update. Your device registration will be kept."));
             json!({ "ok": true })
         }
         Err(e) => {

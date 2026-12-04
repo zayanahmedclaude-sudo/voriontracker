@@ -27,6 +27,7 @@ struct Timers {
     update_check: Instant,
     reminder: Instant,
     ai_usage: Instant,
+    tray: Instant,
 }
 
 static TIMERS: Mutex<Option<Timers>> = Mutex::new(None);
@@ -68,6 +69,7 @@ pub fn start(agent: Arc<Agent>) {
         update_check: in_secs(15),
         reminder: in_secs(15),
         ai_usage: in_secs(60),
+        tray: in_secs(10),
     });
     tauri::async_runtime::spawn(async move {
         let mut tick = tokio::time::interval(SEC);
@@ -113,8 +115,20 @@ fn run_due(agent: &Arc<Agent>, resumed: bool) {
     }
     // Check-in reminder: 15 s after start, then every 5 minutes.
     if due!(t, reminder, Duration::from_secs(300)) && !work && !locked {
-        let body = if has_token { "You're not checked in yet. Click here to check in." } else { "You're not logged in or checked in. Click here to log in and check in." };
-        crate::notify::toast(agent, "Shiftora", body);
+        let body = if has_token { "You're not checked in yet. Click here to check in." } else { "You're not signed in or checked in. Click here to sign in and check in." };
+        crate::notify::toast(agent, crate::tray::BRAND, body);
+    }
+    // Tray icon follows a taskbar theme switch (no-op when nothing changed).
+    if due!(t, tray, Duration::from_secs(10)) { crate::tray::refresh(agent); }
+    // Security policy (website/app blocks) follows the employee credential,
+    // not monitoring or check-in. Also re-opens the realtime socket if it
+    // could not connect earlier (no-op while connected).
+    if has_token && due!(t, policy, Duration::from_secs(300)) {
+        let a = agent.clone();
+        spawn(async move {
+            crate::policy::sync_policies(&a).await;
+            a.realtime.connect(&a);
+        });
     }
 
     if !monitoring { return; }
@@ -139,7 +153,6 @@ fn run_due(agent: &Arc<Agent>, resumed: bool) {
             crate::policy::scan_blocked_websites(&a).await;
         });
     }
-    if due!(t, policy, Duration::from_secs(300)) { let a = agent.clone(); spawn(async move { crate::policy::sync_policies(&a).await }); }
     if due!(t, telemetry, Duration::from_secs(60)) { let a = agent.clone(); spawn(async move { crate::telemetry::run_minute_telemetry(&a).await }); }
     if due!(t, transfer, Duration::from_secs(40)) { let a = agent.clone(); spawn(async move { crate::telemetry::scan_transfer_indicators(&a).await }); }
     if due!(t, volumes, Duration::from_secs(60)) { let a = agent.clone(); spawn(async move { crate::telemetry::scan_volume_changes(&a).await }); }

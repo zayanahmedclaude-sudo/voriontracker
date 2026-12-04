@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { on } from './agent';
 import * as I from './icons';
-import { LogoTile } from './Mark';
+import { Logo, LogoTile } from './Mark';
 
 type Phase = 'form' | 'waiting' | 'done';
 
@@ -51,9 +51,9 @@ export default function Enroll() {
       {phase === 'form' && (
         <main className="login">
           <div className="login-head">
-            <LogoTile large />
+            <Logo height={30} />
             <div>
-              <h1>Set up Shiftora</h1>
+              <h1>Set up this computer</h1>
               <p>This computer is registered to the person who uses it. Your admin approves it.</p>
             </div>
           </div>
@@ -97,9 +97,9 @@ export default function Enroll() {
 
       {phase === 'done' && (
         <main className="pending">
-          <div className="modal-icon green"><I.Check size={22} /></div>
+          <LogoTile large state="recording" label="HourKeepr: approved" />
           <h1>Computer approved</h1>
-          <p className="sub">This computer is enrolled. Shiftora will start automatically.</p>
+          <p className="sub">This computer is enrolled. HourKeepr will start automatically.</p>
           <button className="btn btn-primary btn-lg full" onClick={() => void invoke('enroll_finish')}>Finish setup</button>
         </main>
       )}

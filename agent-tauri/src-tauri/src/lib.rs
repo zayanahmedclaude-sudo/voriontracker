@@ -9,6 +9,7 @@ mod config;
 mod enroll;
 mod integrity;
 mod live;
+mod mark;
 mod notify;
 mod platform;
 mod policy;
@@ -109,7 +110,7 @@ pub fn run() {
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("error while building Shiftora");
+        .expect("error while building HourKeepr");
 
     app.run(|app, event| {
         if let RunEvent::ExitRequested { api, code, .. } = event {
@@ -123,6 +124,10 @@ pub fn run() {
 
 /// Port of the Electron app.whenReady() sequence.
 async fn boot(agent: Arc<Agent>) {
+    // First, before enrollment, sign-in or check-in: re-serve the last applied
+    // website block so the AutoConfigURL left in the registry answers again
+    // (or clear it when nothing is saved, e.g. after a crash).
+    agent.blocker.restore(agent.store.get(website_block::STORE_KEY).as_ref()).await;
     screenshots::hydrate(&agent).await;
     if agent.refresh_device_enrollment().await {
         agent.start_monitoring().await;
@@ -150,6 +155,9 @@ async fn boot(agent: Arc<Agent>) {
             agent.persist_identity(Some(&next_token), Some(&n), Some(&e), mail.as_deref());
             agent.sync_pending_disclosure_ack().await;
             tracing::info!("[AUTH] refreshed session identity ({e})");
+            // Device capture may already be running (start_monitoring above),
+            // in which case start_monitoring below does not sync policy.
+            { let a = agent.clone(); tauri::async_runtime::spawn(async move { policy::sync_policies(&a).await }); }
             let status = agent.st.lock().status;
             agent.emit("status-changed", json!({ "status": status.as_str(), "userName": n, "employeeId": e }));
             agent.restore_current_session().await;

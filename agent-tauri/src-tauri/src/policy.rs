@@ -43,7 +43,11 @@ pub async fn sync_policies(agent: &Arc<Agent>) {
         changed
     };
     tracing::info!("[SECURITY] Policies downloaded: {} blocked apps, {} blocked websites{}", apps.len(), sites.len(), if changed { " (updated)" } else { "" });
-    agent.blocker.sync(&policy, &sites).await;
+    // Persist what was applied so the block is re-served at the next start
+    // (restart, crash, reboot) before sign-in or check-in.
+    if let Some(applied) = agent.blocker.sync(&policy, &sites).await {
+        agent.store.set(crate::website_block::STORE_KEY, json!(applied));
+    }
 }
 
 /// Applies `tracking: { captureIntervalSec, idleAfterSec, timezone, shiftStart,
@@ -126,6 +130,8 @@ pub fn parse_shift_time(t: &str) -> Option<u32> {
 pub struct Realtime {
     client: Mutex<Option<Client>>,
     generation: Mutex<u64>,
+    /// A connect attempt is in flight (the scheduler retries every 5 minutes).
+    connecting: std::sync::atomic::AtomicBool,
 }
 
 fn parse(payload: &Payload) -> Value {
@@ -141,6 +147,7 @@ impl Realtime {
     pub fn connect(&self, agent: &Arc<Agent>) {
         let url = crate::config::socket_server_url();
         if url.is_empty() || !agent.has_token() || self.client.lock().is_some() { return; }
+        if self.connecting.swap(true, std::sync::atomic::Ordering::AcqRel) { return; }
         let generation = { let mut g = self.generation.lock(); *g += 1; *g };
         let weak: Weak<Agent> = Arc::downgrade(agent);
         let a = agent.clone();
@@ -215,11 +222,16 @@ impl Realtime {
                 }
                 Err(e) => tracing::warn!("[SECURITY] Policy socket unavailable; five-minute refresh remains active: {e}"),
             }
+            // A newer attempt (after disconnect) owns the flag otherwise.
+            if *a.realtime.generation.lock() == generation { a.realtime.connecting.store(false, std::sync::atomic::Ordering::Release); }
         });
     }
 
+    /// Only on logout or loss of the employee credential: the socket carries
+    /// policy pushes, so it stays up while a token exists, checked in or not.
     pub fn disconnect(&self) {
         *self.generation.lock() += 1;
+        self.connecting.store(false, std::sync::atomic::Ordering::Release);
         if let Some(c) = self.client.lock().take() {
             tokio::spawn(async move { let _ = c.disconnect().await; });
         }
@@ -266,7 +278,7 @@ pub async fn scan_blocked_apps(agent: &Arc<Agent>) {
         }
         tracing::info!("[SECURITY] Found blocked process: {name}");
         if show_warning {
-            crate::platform::warning_box("Blocked Application", &format!("\"{name}\" is blocked and was closed by Shiftora."));
+            crate::platform::warning_box("Blocked Application", &format!("\"{name}\" is blocked and was closed by HourKeepr."));
         }
         if kill {
             let n = name.clone();
@@ -283,15 +295,9 @@ pub async fn scan_blocked_websites(agent: &Arc<Agent>) {
     let Some(policy) = policy else { return };
     if !agent.has_token() || !policy.get("blockWebsites").and_then(Value::as_bool).unwrap_or(false) || sites.is_empty() { return; }
     let Some(win) = tokio::task::spawn_blocking(crate::platform::foreground_window).await.ok().flatten() else { return };
-    let owner = win.process_name.to_lowercase();
-    let is_browser = ["chrome", "msedge", "edge", "firefox", "brave"].iter().any(|b| owner.contains(b));
-    if !is_browser || win.title.is_empty() { return; }
-    let title = win.title.to_lowercase();
-    let domains: Vec<String> = enabled_items(&sites, "domain").map(|d| d.to_lowercase().trim_start_matches("www.").to_string()).filter(|d| !d.is_empty()).collect();
-    let Some(matched) = domains.into_iter().find(|d| {
-        let brand = d.split('.').next().unwrap_or("");
-        title.contains(d.as_str()) || (brand.len() > 2 && title.contains(brand))
-    }) else { return };
+    if !is_browser_process(&win.process_name) || win.title.is_empty() { return; }
+    let domains: Vec<String> = enabled_items(&sites, "domain").map(|d| crate::website_block::normalize_domain(&d)).filter(|d| !d.is_empty()).collect();
+    let Some(matched) = match_blocked_title(&domains, &win.title) else { return };
     tracing::info!("[SECURITY] Blocked website attempt detected: {matched} (title: {})", win.title);
     let report = {
         let mut s = agent.st.lock();
@@ -300,4 +306,122 @@ pub async fn scan_blocked_websites(agent: &Arc<Agent>) {
         due
     };
     if report { agent.submit_security_event("blocked_website", &matched, "proxy_blocked").await; }
+}
+
+/// Browser executables (name without .exe, lower case). Exact names, so
+/// WebView2 hosts (msedgewebview2) and apps like "arcgis" do not count.
+/// Edge stable/beta/dev/canary all run as msedge.exe; the legacy EdgeHTML
+/// browser as MicrosoftEdge/MicrosoftEdgeCP. Opera GX runs as opera.exe.
+const BROWSER_PROCESSES: &[&str] = &[
+    "chrome", "chromium", "msedge", "microsoftedge", "microsoftedgecp", "firefox", "brave",
+    "opera", "opera_gx", "vivaldi", "arc", "waterfox", "librewolf",
+];
+
+fn is_browser_process(name: &str) -> bool {
+    BROWSER_PROCESSES.contains(&normalize_process_name(name).as_str())
+}
+
+/// Sub-domain labels that mean "the same site" (web.whatsapp.com is WhatsApp).
+const SAME_SITE_LABELS: &[&str] = &["www", "m", "web", "mobile", "app", "en"];
+/// Words too common to identify a site on their own in a tab title.
+const GENERIC_LABELS: &[&str] = &[
+    "www", "web", "m", "mobile", "app", "apps", "music", "mail", "news", "video", "videos", "play",
+    "home", "login", "my", "online", "chat", "help", "support", "docs", "en", "go", "api", "shop",
+    "store", "blog", "maps", "drive", "live", "games", "tv",
+];
+/// Common two-level public suffixes, so bbc.co.uk resolves to "bbc".
+const TWO_LEVEL_SUFFIXES: &[&str] = &[
+    "co.uk", "org.uk", "ac.uk", "gov.uk", "com.au", "net.au", "org.au", "co.nz", "co.in", "net.in",
+    "org.in", "co.jp", "ne.jp", "or.jp", "com.br", "com.pk", "com.cn", "com.hk", "com.sg", "com.my",
+    "com.mx", "com.ar", "com.tr", "co.za", "co.kr", "com.sa", "com.eg", "com.ng", "co.id", "com.ph",
+    "com.vn", "com.tw", "com.ua",
+];
+
+/// Words that identify a blocked (normalised) domain in a browser tab title:
+/// the host itself, plus the registrable name ("youtube" for youtube.com,
+/// "whatsapp" for web.whatsapp.com). A specific sub-site uses
+/// "<name> <sub>" ("youtube music" for music.youtube.com), so a plain
+/// YouTube tab is not reported as YouTube Music. Generic words are never
+/// used alone.
+fn title_hints(domain: &str) -> Vec<String> {
+    let mut hints = vec![domain.to_string()];
+    let labels: Vec<&str> = domain.split('.').filter(|l| !l.is_empty()).collect();
+    if labels.len() < 2 { return hints; }
+    let n = labels.len();
+    let suffix_len = if n >= 3 && TWO_LEVEL_SUFFIXES.contains(&labels[n - 2..].join(".").as_str()) { 2 } else { 1 };
+    if n <= suffix_len { return hints; }
+    let name_idx = n - suffix_len - 1;
+    let name = labels[name_idx];
+    if name.len() <= 2 || GENERIC_LABELS.contains(&name) { return hints; }
+    match labels[..name_idx].iter().rev().find(|l| !SAME_SITE_LABELS.contains(l)) {
+        None => hints.push(name.to_string()),
+        Some(sub) => {
+            hints.push(format!("{name} {sub}"));
+            hints.push(format!("{sub} {name}"));
+        }
+    }
+    hints
+}
+
+/// `needle` occurs in `hay` with no letter or digit directly before or after.
+fn contains_word(hay: &str, needle: &str) -> bool {
+    hay.match_indices(needle).any(|(i, m)| {
+        let before = hay[..i].chars().next_back();
+        let after = hay[i + m.len()..].chars().next();
+        !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
+    })
+}
+
+/// The first blocked domain whose host or name appears in the tab title.
+fn match_blocked_title(domains: &[String], title: &str) -> Option<String> {
+    let title = title.to_lowercase();
+    domains.iter().find(|d| title_hints(d).iter().any(|h| contains_word(&title, h))).cloned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recognises_browsers() {
+        for b in ["chrome", "Chrome.exe", "msedge", "MicrosoftEdge", "firefox", "brave", "opera", "opera_gx", "vivaldi", "Arc", "chromium"] {
+            assert!(is_browser_process(b), "{b}");
+        }
+        for b in ["msedgewebview2", "arcgis", "code", "explorer", "operator", ""] {
+            assert!(!is_browser_process(b), "{b}");
+        }
+    }
+
+    #[test]
+    fn title_hints_use_registrable_name() {
+        assert_eq!(title_hints("youtube.com"), vec!["youtube.com", "youtube"]);
+        assert_eq!(title_hints("web.whatsapp.com"), vec!["web.whatsapp.com", "whatsapp"]);
+        assert_eq!(title_hints("music.youtube.com"), vec!["music.youtube.com", "youtube music", "music youtube"]);
+        assert_eq!(title_hints("www.bbc.co.uk"), vec!["www.bbc.co.uk", "bbc"]);
+        // Generic or too-short names are never matched alone.
+        assert_eq!(title_hints("music.com"), vec!["music.com"]);
+        assert_eq!(title_hints("x.com"), vec!["x.com"]);
+        assert_eq!(title_hints("localhost"), vec!["localhost"]);
+    }
+
+    #[test]
+    fn matches_titles() {
+        let d = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let ym = d(&["music.youtube.com"]);
+        assert_eq!(match_blocked_title(&ym, "Liked songs - YouTube Music - Google Chrome").as_deref(), Some("music.youtube.com"));
+        assert_eq!(match_blocked_title(&ym, "Cats - YouTube - Google Chrome"), None);
+        assert_eq!(match_blocked_title(&ym, "Music theory - Google Search - Google Chrome"), None);
+
+        let wa = d(&["web.whatsapp.com"]);
+        assert_eq!(match_blocked_title(&wa, "(3) WhatsApp - Personal - Microsoft Edge").as_deref(), Some("web.whatsapp.com"));
+        assert_eq!(match_blocked_title(&wa, "Web design ideas - Google Search - Google Chrome"), None);
+
+        let yt = d(&["youtube.com"]);
+        assert_eq!(match_blocked_title(&yt, "Cats - YouTube - Google Chrome").as_deref(), Some("youtube.com"));
+        assert_eq!(match_blocked_title(&yt, "notyoutube fan page - Mozilla Firefox"), None);
+
+        let meta = d(&["meta.ai"]);
+        assert_eq!(match_blocked_title(&meta, "Metadata editor - Opera"), None);
+        assert_eq!(match_blocked_title(&meta, "Meta AI - Vivaldi").as_deref(), Some("meta.ai"));
+    }
 }

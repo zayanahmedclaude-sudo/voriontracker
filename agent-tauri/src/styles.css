@@ -1,6 +1,7 @@
-/* Shiftora desktop app. Brand kit v1: Night ground, Daylight lime for action,
-   Sora for headings and big numbers, Inter for UI, JetBrains Mono for times.
-   Follows the OS theme: Night (dark) or Day (light). */
+/* HourKeepr desktop app. Brand kit v1 (03 Colours/colors.css): Night ground,
+   Daylight lime for the one primary action per view, Sora for headings and big
+   numbers, Inter for UI, JetBrains Mono for times. The hourglass mark's lower
+   glass is the status light. Follows the OS theme: Night (dark) or Day (light). */
 @font-face { font-family: 'Inter'; font-weight: 400; font-display: swap; src: url('./assets/fonts/inter-latin-400-normal.woff2') format('woff2'); }
 @font-face { font-family: 'Inter'; font-weight: 500; font-display: swap; src: url('./assets/fonts/inter-latin-500-normal.woff2') format('woff2'); }
 @font-face { font-family: 'Inter'; font-weight: 600 700; font-display: swap; src: url('./assets/fonts/inter-latin-600-normal.woff2') format('woff2'); }
@@ -9,13 +10,14 @@
 
 :root {
   color-scheme: dark;
-  --bg: #0F1117;
+  --bg: #0C0F14;
   --surface: #131821;
   --surface-raised: #1A202B;
   --surface-active: #1D2430;
   --line: #252C39;
   --line-soft: #1F2530;
-  --line-control: #313A4A;
+  /* Control borders (inputs, secondary buttons): kit "line-strong", 3:1 on surface and bg. */
+  --line-control: #5F6A80;
   --ink: #F1F3F6;
   --ink-muted: #A8B0BF;
   --ink-subtle: #8A93A5;
@@ -35,27 +37,41 @@
   --info: #7AB8FF;
   --info-soft: #132235;
   --logo-tile: #0C0F14;
-  --logo-tile-line: #313A4A;
-  --logo-stroke: #D4F65A;
-  --logo-dot: #D4F65A;
+  --logo-tile-line: #252C39;
+  /* Mark colourways (01 Logos): logo on dark is all Daylight. */
+  --mark-frame-brand: #D4F65A;
+  --mark-lower-brand: #D4F65A;
+  /* Lower glass = status light (02 App icons/tray-*). */
+  --glass-recording: #D4F65A;
+  --glass-break: var(--warning);
+  --glass-offline: var(--ink-subtle);
+  /* On the Night tile the status colours never change with the theme. */
+  --tile-frame: #F1F3F6;
+  --tile-recording: #D4F65A;
+  --tile-break: #FFC65C;
+  --tile-offline: #8A93A5;
   --scrim: rgba(5, 6, 9, .7);
   --shadow-pop: 0 20px 60px rgba(0, 0, 0, .6);
   --font-display: Sora, Inter, system-ui, sans-serif;
   --font-sans: Inter, "Segoe UI", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, Consolas, monospace;
-  --radius: 14px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 20px;
+  --radius: var(--radius-lg);
 }
 
 @media (prefers-color-scheme: light) {
   :root {
     color-scheme: light;
-    --bg: #F2F3EE;
+    --bg: #F6F7F3;
     --surface: #FFFFFF;
     --surface-raised: #EEF0EA;
     --surface-active: #E6E9E1;
     --line: #DADDD4;
     --line-soft: #E4E6DF;
-    --line-control: #C9CEC3;
+    --line-control: #838A7B;
     --ink: #12151B;
     --ink-muted: #4A5261;
     --ink-subtle: #5C6475;
@@ -74,8 +90,10 @@
     --info-soft: #E3EDFB;
     --logo-tile: #0C0F14;
     --logo-tile-line: #0C0F14;
-    --logo-stroke: #D4F65A;
-    --logo-dot: #D4F65A;
+    /* Logo on light: Night strokes, deep-green lower glass (never Daylight on white). */
+    --mark-frame-brand: #0C0F14;
+    --mark-lower-brand: #5C7A00;
+    --glass-recording: #5C7A00;
     --scrim: rgba(18, 21, 27, .35);
     --shadow-pop: 0 20px 60px rgba(18, 21, 27, .14);
   }
@@ -112,6 +130,9 @@ button:disabled { cursor: not-allowed; }
   display: grid; place-items: center;
 }
 .logo.lg { width: 52px; height: 52px; border-radius: 14px; }
+/* The lower glass changes colour with the status; ease it rather than snap. */
+.mark-glass { transition: fill .35s ease, stroke .35s ease; }
+.lockup { display: block; flex: none; }
 .brand-name { font: 600 15px/1.2 var(--font-display); letter-spacing: -.01em; }
 .brand-sub { font-size: 11.5px; color: var(--ink-subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .icon-btn {
@@ -129,7 +150,7 @@ button:disabled { cursor: not-allowed; }
 
 .menu {
   position: absolute; right: 12px; top: 54px; z-index: 30; min-width: 220px;
-  background: var(--surface); border: 1px solid var(--line-control); border-radius: 12px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
   box-shadow: var(--shadow-pop); padding: 6px; animation: pop .12s ease-out;
 }
 .menu button {
@@ -159,11 +180,10 @@ button:disabled { cursor: not-allowed; }
   border-radius: 12px; font-size: 11.5px; font-weight: 500; white-space: nowrap;
 }
 .pill .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
-.pill.active { background: var(--success-soft); color: var(--success); }
-.pill.active .dot { box-shadow: 0 0 0 4px rgba(91, 228, 155, .15); animation: pulse 2s infinite; }
+.pill svg { flex: none; margin-left: -2px; }
+.pill.active { background: var(--accent-soft); color: var(--accent); }
 .pill.break { background: var(--warning-soft); color: var(--warning); }
 .pill.idle { background: var(--surface-raised); color: var(--ink-muted); }
-.pill.idle .dot { background: var(--warning); }
 .pill.offline { background: var(--surface-raised); color: var(--ink-muted); }
 .pill.offline .dot { background: var(--ink-subtle); }
 
@@ -187,6 +207,8 @@ button:disabled { cursor: not-allowed; }
 .btn:disabled { opacity: .45; }
 .btn-primary { background: var(--daylight); border-color: var(--daylight); color: var(--on-daylight); font-weight: 600; }
 .btn-primary:hover:not(:disabled) { background: var(--daylight-hover); }
+/* Disabled: a neutral surface, not faded Daylight (one live daylight action per view). */
+.btn-primary:disabled, .btn-warn:disabled { background: var(--surface-raised); border-color: var(--line); color: var(--ink-subtle); opacity: 1; }
 .btn-ghost { background: var(--surface); }
 .btn-dark { background: transparent; border-color: var(--danger-line); color: var(--danger); }
 .btn-dark:hover:not(:disabled) { background: var(--danger-soft); }
@@ -219,7 +241,7 @@ button:disabled { cursor: not-allowed; }
 .toast {
   position: fixed; left: 16px; right: 16px; bottom: 66px; z-index: 40;
   display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 12px;
-  font-size: 13px; background: var(--surface-active); border: 1px solid var(--line-control);
+  font-size: 13px; background: var(--surface-active); border: 1px solid var(--line);
   color: var(--ink); box-shadow: var(--shadow-pop); animation: rise .18s ease-out;
 }
 .toast.success svg { color: var(--success); }
@@ -240,7 +262,7 @@ button:disabled { cursor: not-allowed; }
 
 /* ── Login ──────────────────────────────────────────── */
 .login { flex: 1; display: flex; flex-direction: column; justify-content: center; padding: 8px 24px 24px; gap: 20px; overflow-y: auto; }
-.login-head { text-align: center; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.login-head { text-align: center; display: flex; flex-direction: column; align-items: center; gap: 20px; }
 .login-head h1 { font: 600 20px/1.25 var(--font-display); letter-spacing: -.02em; }
 .login-head p { color: var(--ink-muted); font-size: 12.5px; margin-top: 4px; }
 .form { display: flex; flex-direction: column; gap: 14px; }
@@ -292,7 +314,7 @@ button:disabled { cursor: not-allowed; }
   display: grid; place-items: center; padding: 18px; animation: fade .15s ease-out;
 }
 .modal {
-  width: 100%; max-width: 380px; background: var(--surface); border: 1px solid var(--line-control);
+  width: 100%; max-width: 380px; background: var(--surface); border: 1px solid var(--line);
   border-radius: 16px; box-shadow: var(--shadow-pop); padding: 20px; display: flex; flex-direction: column;
   gap: 12px; animation: pop .16s ease-out; max-height: calc(100vh - 36px); overflow-y: auto;
 }

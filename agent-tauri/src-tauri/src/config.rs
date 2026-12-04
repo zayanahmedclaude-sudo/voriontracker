@@ -10,6 +10,11 @@ pub const UPDATE_RELEASE_OWNER: &str = "VorionDevTeam";
 pub const UPDATE_RELEASE_REPO: &str = "tracker-download";
 pub const PRODUCTION_SERVER: &str = "https://api.vorionsystems.com/";
 pub const SUPERVISOR_SERVICE_NAME: &str = "VorionTrackerSupervisor";
+/// Fixed local port for the website-block PAC server. The registry's
+/// AutoConfigURL outlives the process, so after a restart, crash or reboot
+/// the new process serves the PAC on the same URL. A random port is used
+/// only when this one is taken (logged).
+pub const PAC_PORT: u16 = 47821;
 
 /// Values embedded at build time (`VORION_EMBED_*` env vars, written by
 /// scripts/build-release.mjs from the repository .env files).
