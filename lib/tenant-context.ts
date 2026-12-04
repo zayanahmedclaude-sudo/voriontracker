@@ -61,10 +61,27 @@ export function runWithWorkspace<T>(workspaceId: string, fn: () => T): T {
 export function tenantRoute<H extends (...args: any[]) => any>(handler: H): H {
   const wrapped = function (this: unknown, ...args: any[]) {
     if (storage.getStore()) return handler.apply(this, args);
-    return storage.run({ workspaceId: null, source: 'request' }, () => handler.apply(this, args));
+    const store: TenantStore = { workspaceId: null, source: 'request' };
+    const out = storage.run(store, () => handler.apply(this, args));
+    const meter = (globalThis as any)[METER_KEY] as RequestMeter | undefined;
+    if (!meter) return out;
+    // Usage metering (lib/usage-meter.ts): count the response once the request
+    // is bound to a workspace. Never changes or delays what the handler returns.
+    return Promise.resolve(out).then((res) => {
+      try { if (store.workspaceId) meter(store.workspaceId, args[0], res); } catch { /* metering is best effort */ }
+      return res;
+    });
   };
   return wrapped as unknown as H;
 }
+
+type RequestMeter = (workspaceId: string, req: unknown, res: unknown) => void;
+// Process-wide, not a module variable: Next.js bundles instrumentation.ts and
+// each route separately, so every bundle has its own copy of this module.
+const METER_KEY = Symbol.for('hourkeepr.requestMeter');
+
+/** lib/usage-meter.ts registers itself here at startup (instrumentation.ts), so this file never imports lib/db. */
+export function registerRequestMeter(fn: RequestMeter) { (globalThis as any)[METER_KEY] = fn; }
 
 /**
  * Bind the running request to a workspace (called by auth after verifying the

@@ -135,7 +135,12 @@ async function readFleet(): Promise<HealthReport['fleet']> {
     const [agents, attendance, shots, alerts] = await withTimeout(Promise.all([
       sql`SELECT COUNT(*)::int AS online FROM employee_status WHERE last_activity > NOW() - INTERVAL '90 seconds' AND current_status IN ('working', 'idle', 'on_break')`,
       sql`SELECT COUNT(*)::int AS checked_in FROM attendance WHERE check_out IS NULL AND check_in > NOW() - INTERVAL '1 day'`,
-      sql`SELECT COUNT(*) FILTER (WHERE captured_at > NOW() - INTERVAL '10 minutes')::int AS recent, MAX(captured_at) AS last_at FROM screenshots WHERE captured_at > NOW() - INTERVAL '1 day'`,
+      // Two index-only lookups on idx_screenshots_time: counting a whole day of
+      // screenshots read ~140k pages (~340 ms) on every metrics scrape.
+      // tenant-sql: global (platform health, as above)
+      sql`SELECT
+            (SELECT COUNT(*) FROM screenshots WHERE captured_at > NOW() - INTERVAL '10 minutes')::int AS recent,
+            (SELECT MAX(captured_at) FROM screenshots WHERE captured_at > NOW() - INTERVAL '1 day') AS last_at`,
       // tenant-sql: global (platform health, as above)
       sql`SELECT alert_type, COUNT(*)::int AS count FROM device_alerts WHERE resolved_at IS NULL AND detected_at > NOW() - INTERVAL '24 hours' AND alert_type IN ('screenshots_missing','screenshot_upload_blocked','clock_tampering','device_enrollment_invalid','device_unassigned') GROUP BY alert_type`,
     ]));

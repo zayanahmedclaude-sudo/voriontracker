@@ -16,6 +16,7 @@ import { ensureTimelineSchema } from '@/lib/timeline-schema';
 import { MAX_INGEST_AGE_MS, resolveIngestTime } from '@/lib/ingest-time';
 import { CLOCK_TAMPER_THRESHOLD_SECONDS, raiseCaptureHealthAlert } from '@/lib/capture-health';
 import { tenantRoute } from '@/lib/tenant-context';
+import { recordScreenshotUsage, reportedBytes } from '@/lib/usage-meter';
 
 // The agent reports how long ago each capture happened using a monotonic
 // clock, which changing the Windows clock cannot affect. When present it
@@ -50,7 +51,7 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
     const receivedAt = new Date();
     const shots = input.map((item: any) => {
       const { timing, tampered } = resolveCaptureTime(item, receivedAt);
-      return { tampered, localId:String(item?.localId||''),path:String(item?.path||getR2KeyFromUrl(String(item?.url||''))||''),url:String(item?.url||''),thumbnailPath:String(item?.thumbnailPath||getR2KeyFromUrl(String(item?.thumbnailUrl||''))||''),thumbnailUrl:String(item?.thumbnailUrl||''),checksum:String(item?.checksum||item?.sha256||''),deviceId:item?.deviceId?String(item.deviceId).slice(0,200):null,activeApp:String(item?.activeApp||'Unknown').slice(0,500),activityPct:Math.max(0,Math.min(100,Number.parseInt(String(item?.activityPct||0),10)||0)),capturedAt:timing?.effectiveAt||'',deviceCapturedAt:timing?.deviceAt||'',clockSkewSeconds:timing?.clockSkewSeconds||0,sessionId:item?.sessionId?String(item.sessionId):null };
+      return { tampered, localId:String(item?.localId||''),path:String(item?.path||getR2KeyFromUrl(String(item?.url||''))||''),url:String(item?.url||''),thumbnailPath:String(item?.thumbnailPath||getR2KeyFromUrl(String(item?.thumbnailUrl||''))||''),thumbnailUrl:String(item?.thumbnailUrl||''),checksum:String(item?.checksum||item?.sha256||''),deviceId:item?.deviceId?String(item.deviceId).slice(0,200):null,activeApp:String(item?.activeApp||'Unknown').slice(0,500),activityPct:Math.max(0,Math.min(100,Number.parseInt(String(item?.activityPct||0),10)||0)),capturedAt:timing?.effectiveAt||'',deviceCapturedAt:timing?.deviceAt||'',clockSkewSeconds:timing?.clockSkewSeconds||0,sessionId:item?.sessionId?String(item.sessionId):null,bytes:reportedBytes(item?.bytes),thumbnailBytes:reportedBytes(item?.thumbnailBytes) };
     });
     if (new Set(shots.map(shot => shot.localId)).size !== shots.length) return err('Duplicate screenshot idempotency key', 400);
     for (const shot of shots) {
@@ -85,11 +86,14 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
       const tuples=shots.map(s=>{const row=[wsId(),attributedEmployeeId,device?.id||null,...(available.has('device_id')?[s.deviceId]:[]),s.url,...(available.has('thumbnail_url')?[s.thumbnailUrl||null]:[]),s.path,...(available.has('storage_provider')?['r2']:[]),user?'employee_session':'device_background',s.localId,s.capturedAt,s.deviceCapturedAt,s.clockSkewSeconds,s.activeApp,s.activityPct,s.sessionId];const start=values.length;values.push(...row);return `(${row.map((_,i)=>`$${start+i+1}`).join(',')})`;});
       const conflict='ON CONFLICT (capture_local_id) WHERE capture_local_id IS NOT NULL DO UPDATE SET capture_local_id=EXCLUDED.capture_local_id WHERE screenshots.r2_key=EXCLUDED.r2_key AND screenshots.employee_id IS NOT DISTINCT FROM EXCLUDED.employee_id AND screenshots.device_registration_id IS NOT DISTINCT FROM EXCLUDED.device_registration_id AND screenshots.capture_context=EXCLUDED.capture_context AND screenshots.session_id IS NOT DISTINCT FROM EXCLUDED.session_id AND screenshots.captured_at=EXCLUDED.captured_at';
       // tenant-sql: scoped (columns start with workspace_id)
-      const result=await client.query(`INSERT INTO screenshots (${columns.join(',')}) VALUES ${tuples.join(',')} ${conflict} RETURNING id, capture_local_id`,values);
+      const result=await client.query(`INSERT INTO screenshots (${columns.join(',')}) VALUES ${tuples.join(',')} ${conflict} RETURNING id, capture_local_id, (xmax = 0) AS inserted`,values);
       const idsByLocalId=new Map(result.rows.map((row:any)=>[String(row.capture_local_id),row.id]));
+      // A retried commit of an already-saved capture returns its row too; only new rows are metered.
+      const insertedLocalIds=new Set(result.rows.filter((row:any)=>row.inserted===true).map((row:any)=>String(row.capture_local_id)));
       if(idsByLocalId.size!==shots.length)throw new Error('INVALID_IDEMPOTENCY');
       if(user){const last=shots[shots.length-1];await client.query("INSERT INTO employee_status(employee_id,current_status,current_app,last_activity,updated_at,workspace_id) VALUES($1,'working',$2,NOW(),NOW(),$3) ON CONFLICT(employee_id) DO UPDATE SET current_app=$2,last_activity=NOW(),updated_at=NOW()",[user.sub,last.activeApp,wsId()]);}
-      return shots.map(shot=>({...shot,id:idsByLocalId.get(shot.localId)}));});
+      return shots.map(shot=>({...shot,id:idsByLocalId.get(shot.localId),inserted:insertedLocalIds.has(shot.localId)}));});
+    await recordScreenshotUsage(wsId(), saved.filter(shot=>shot.inserted).map(shot=>({capturedAt:shot.capturedAt,hasThumbnail:Boolean(shot.thumbnailUrl),bytes:shot.bytes,thumbnailBytes:shot.thumbnailBytes})));
     const attributedEmployeeId = user?.sub || device?.assignedEmployeeId || null;
     await Promise.all(saved.map(shot=>emitSocketEvent('new-screenshot',{userId:attributedEmployeeId,userName:user?.name||device?.deviceName||'Unknown',deviceId:device?.id||shot.deviceId,screenshotId:shot.id,fileUrl:shot.url,thumbnailUrl:shot.thumbnailUrl||shot.url,activeApp:shot.activeApp,activityPct:shot.activityPct,capturedAt:shot.capturedAt,captureContext:user?'employee_session':'device_background'},{toAdmins:true})));
     if (user) {

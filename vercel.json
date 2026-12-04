@@ -6,6 +6,12 @@
   "redirects": [
     {
       "source": "/api/:path*",
+      "has": [{ "type": "host", "value": "tracker.hourkeepr.com" }],
+      "destination": "https://api.hourkeepr.com/api/:path*",
+      "permanent": false
+    },
+    {
+      "source": "/api/:path*",
       "destination": "https://api.vorionsystems.com/api/:path*",
       "permanent": false
     }
