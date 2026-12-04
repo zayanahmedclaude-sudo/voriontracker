@@ -63,7 +63,7 @@ export async function runTimelineWorker() {
     for(const message of messages){try{
       const attachments=[];
       if(message.event_key.startsWith('weekly:')){const end=message.event_key.slice(7);attachments.push({filename:`timeline-weekly-${end}.pdf`,content:await makeTimelineExport(user,addDays(end,-7),addDays(end,-1),'pdf')});}
-      await sendScreenshotFlagReportEmail({to:[owner.email],subject:message.flagged?'Vorion: flagged timeline event':'Vorion timeline notification',text:message.message,html:'',attachments});
+      await sendScreenshotFlagReportEmail({to:[owner.email],subject:message.flagged?'HourKeepr: flagged timeline event':'HourKeepr timeline notification',text:message.message,html:'',attachments});
       await sql`UPDATE timeline_notifications SET email_sent_at=NOW(),lease_until=NULL WHERE id=${message.id} AND workspace_id=${owner.ws}`;sent++;
     }catch(e:any){failed++;console.error('Timeline notification delivery failed',e.message);}}
   });
@@ -78,7 +78,7 @@ export async function runTimelineWorker() {
       const user:TokenPayload={sub:owner.id,name:owner.full_name,role:normalizeRole(owner.role),teamId:owner.department_id,ws:String(job.workspace_id)};
       const end=addDays(currentShiftDate(),-1),start=addDays(end,job.frequency==='weekly'?-6:job.frequency==='monthly'?-29:0);
       const content=await makeTimelineExport(user,start,end,job.format);
-      await sendScreenshotFlagReportEmail({to:[job.recipient],subject:`Vorion ${job.frequency} timeline report`,text:`Employee timeline for ${start} to ${end}.`,html:'',attachments:[{filename:`timeline-${start}-${end}.${job.format}`,content}]});
+      await sendScreenshotFlagReportEmail({to:[job.recipient],subject:`HourKeepr ${job.frequency} timeline report`,text:`Employee timeline for ${start} to ${end}.`,html:'',attachments:[{filename:`timeline-${start}-${end}.${job.format}`,content}]});
       await sql`UPDATE timeline_exports SET next_run=${nextExportAt(job.frequency)},last_sent=NOW(),last_error=NULL,lease_until=NULL WHERE id=${job.id} AND workspace_id=${job.workspace_id}`;sent++;
     }catch(e:any){failed++;await sql`UPDATE timeline_exports SET last_error=${String(e.message).slice(0,500)} WHERE id=${job.id} AND workspace_id=${job.workspace_id}`;}});
   }

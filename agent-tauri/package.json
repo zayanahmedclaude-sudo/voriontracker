@@ -3,7 +3,7 @@
   "private": true,
   "version": "2.0.1",
   "type": "module",
-  "description": "Vorion Tracker desktop agent (Tauri 2 + Rust)",
+  "description": "HourKeepr Tracker desktop app (Tauri 2 + Rust)",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

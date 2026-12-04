@@ -195,7 +195,7 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
         emailWarning = 'SMTP is not configured (GMAIL_USER/GMAIL_APP_PASSWORD missing), so the flag was saved without sending the email report.';
       } else {
         try {
-          const subject = `Vorion Screenshot Flag Report - ${screenshot.employee_name}`;
+          const subject = `HourKeepr screenshot flag report - ${screenshot.employee_name}`;
           const capturedStr = new Date(screenshot.captured_at).toLocaleString();
           const safeComment = escapeHtml(comment).replace(/\n/g, '<br />');
 
@@ -219,7 +219,7 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
             <div style="background:#F5F7FA;padding:32px 16px;font-family:Arial,Helvetica,sans-serif">
               <div style="max-width:640px;margin:0 auto;background:#FFFFFF;border-radius:16px;overflow:hidden;border:1px solid #E4E7EC">
                 <div style="background:#0A0E1A;padding:20px 28px">
-                  <span style="color:#F5F7FA;font-size:18px;font-weight:800;letter-spacing:.02em">Vorion &middot; Screenshot Flag Report</span>
+                  <span style="color:#F5F7FA;font-size:18px;font-weight:800;letter-spacing:.02em">HourKeepr &middot; Screenshot Flag Report</span>
                 </div>
                 <div style="padding:28px">
                   <table style="width:100%;border-collapse:collapse">
@@ -235,7 +235,7 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
                   </div>
                 </div>
                 <div style="padding:16px 28px;background:#F5F7FA;border-top:1px solid #E4E7EC">
-                  <span style="font-size:11px;color:#98A2B3">This is an automated report from Vorion. Please do not reply to this email.</span>
+                  <span style="font-size:11px;color:#98A2B3">This is an automated report from HourKeepr. Please do not reply to this email.</span>
                 </div>
               </div>
             </div>`;

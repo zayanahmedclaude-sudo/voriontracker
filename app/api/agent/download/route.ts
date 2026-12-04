@@ -9,9 +9,9 @@ const downloadUrls: Record<string, string | undefined> = {
 };
 
 const fileNames: Record<string, string> = {
-  win: 'VorionTracker-Agent-Setup.exe',
-  mac: 'VorionTracker-Agent.dmg',
-  linux: 'vorion-tracker-agent.tar.gz',
+  win: 'HourKeeprTrackerSetup.exe',
+  mac: 'HourKeeprTracker.dmg',
+  linux: 'hourkeepr-tracker.tar.gz',
 };
 
 export const GET = tenantRoute(async function GET(req: NextRequest) {

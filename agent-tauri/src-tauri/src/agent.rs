@@ -101,7 +101,7 @@ impl Agent {
         st.user_email = store.get_str("userEmail");
         st.employee_id = store.get_str("employeeId");
 
-        let ua = format!("VorionTracker-Agent/{}", config::app_version());
+        let ua = format!("HourKeepr-Tracker/{}", config::app_version());
         let http = reqwest::Client::builder().timeout(Duration::from_secs(15)).user_agent(&ua).build().expect("http client");
         let upload_http = reqwest::Client::builder().timeout(Duration::from_secs(60)).user_agent(&ua).build().expect("upload client");
         let server_url = config::resolve_server_url();

@@ -12,7 +12,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 
 if (args.Contains("--install")) { try { await AdminActions.Install(args); } catch(Exception error) { Console.Error.WriteLine(error.Message); Environment.ExitCode=1; } return; }
-// "Stop Vorion Tracker" shortcut: always asks for an administrator's user
+// "Stop HourKeepr" shortcut: always asks for an administrator's user
 // name AND password (a UAC Yes/No click is not enough) and lets the service
 // verify them. Runs without elevation.
 if (args.Contains("--stop")) { Environment.ExitCode = AdminStopClient.Run(); return; }
@@ -159,7 +159,7 @@ sealed class SupervisorWorker(SupervisorOptions options, ILogger<SupervisorWorke
           var password=payload.TryGetProperty("password",out var pw)?pw.GetString()??"":"";
           var verdict=AdminGate.Verify(username,password);
           if(!verdict.Ok){logger.LogWarning("Administrator stop refused for account {Account}: {Reason}",username,verdict.Reason);throw new UnauthorizedAccessException(verdict.Message);}
-          logger.LogWarning("Vorion Tracker stopped by administrator account {Account} (client PID {Pid})",username,clientPid);
+          logger.LogWarning("HourKeepr stopped by administrator account {Account} (client PID {Pid})",username,clientPid);
           adminStopped=true;
           // Stay stopped across reboots until an administrator runs --start.
           try{AdminActions.RunSc("config",AppConstants.ServiceName,"start=","disabled");}catch(Exception e){logger.LogError(e,"Could not disable the supervisor service");}
@@ -245,13 +245,16 @@ static class Unenroll {
   /// store while it is being deleted.
   public static void KillInstalledAgent() {
     var dir=Path.GetDirectoryName(Environment.ProcessPath!)!;
-    var agent=Path.Combine(dir,"Vorion Tracker.exe");
-    foreach(var process in Process.GetProcessesByName("Vorion Tracker")) {
-      using(process) {
-        try {
-          if(!string.Equals(ProcessIdentity.GetExecutablePath(process.Id),agent,StringComparison.OrdinalIgnoreCase)) continue;
-          process.Kill(true); process.WaitForExit(10000);
-        } catch { }
+    // "HourKeepr Tracker" since 2.0.1; "Vorion Tracker" before the rename.
+    foreach(var name in new[]{"HourKeepr Tracker","Vorion Tracker"}) {
+      var agent=Path.Combine(dir,name+".exe");
+      foreach(var process in Process.GetProcessesByName(name)) {
+        using(process) {
+          try {
+            if(!string.Equals(ProcessIdentity.GetExecutablePath(process.Id),agent,StringComparison.OrdinalIgnoreCase)) continue;
+            process.Kill(true); process.WaitForExit(10000);
+          } catch { }
+        }
       }
     }
   }
@@ -434,7 +437,7 @@ static class AdminGate {
   }
 }
 
-/// Start-menu "Stop Vorion Tracker": Windows credential prompt → service.
+/// Start-menu "Stop HourKeepr": Windows credential prompt → service.
 static class AdminStopClient {
   public static int Run() {
     var (user, password) = CredentialPrompt.Ask("Stop HourKeepr", "Enter the user name and password of an administrator of this computer to stop HourKeepr. This attempt is recorded.");

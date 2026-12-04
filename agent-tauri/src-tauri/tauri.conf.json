@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Vorion Tracker",
-  "mainBinaryName": "Vorion Tracker",
+  "productName": "HourKeepr Tracker",
+  "mainBinaryName": "HourKeepr Tracker",
   "version": "2.0.1",
   "identifier": "com.vorionsystems.vorion-tracker",
   "build": {
@@ -27,8 +27,8 @@
     "copyright": "Copyright \u00a9 HourKeepr",
     "category": "Productivity",
     "shortDescription": "HourKeepr",
-    "longDescription": "HourKeepr records work sessions, activity and screenshots on company-owned devices, and shows employees everything it records. Enroll a computer into your company with the code from HourKeepr > Deploy agent (VorionTrackerSetup.exe /S /ENROLL=<code>); an administrator approves each device.",
-    "homepage": "https://vorionsystems.com",
+    "longDescription": "HourKeepr records work sessions, activity and screenshots on company-owned devices, and shows employees everything it records. Enroll a computer into your company with the code from HourKeepr > Deploy agent (HourKeeprTrackerSetup.exe /S /ENROLL=<code>); an administrator approves each device.",
+    "homepage": "https://hourkeepr.com",
     "icon": [
       "icons/icon.png",
       "icons/icon.ico"
@@ -61,7 +61,7 @@
         "displayLanguageSelector": false,
         "installerIcon": "icons/icon.ico",
         "installerHooks": "./windows/installer-hooks.nsh",
-        "startMenuFolder": "Vorion Tracker"
+        "startMenuFolder": "HourKeepr Tracker"
       }
     }
   },

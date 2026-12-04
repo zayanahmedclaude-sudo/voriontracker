@@ -104,7 +104,7 @@ export async function sendAttendanceWebhook(input: SendAttendanceWebhookInput) {
     const timeout = setTimeout(() => controller.abort(), WEBHOOK_TIMEOUT_MS);
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
-      'User-Agent': 'VorionTracker-ERP-Webhook/1.0',
+      'User-Agent': 'HourKeepr-ERP-Webhook/1.0',
     };
 
     if (process.env.ERP_WEBHOOK_SECRET) {

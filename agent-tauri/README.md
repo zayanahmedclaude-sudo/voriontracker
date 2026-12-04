@@ -1,4 +1,4 @@
-# Vorion Tracker — Tauri 2 agent
+# HourKeepr Tracker — Tauri 2 desktop app
 
 Replaces the Electron agent in `../agent`. Same server API, same supervisor
 service and protected queue, same behaviour. The Electron folder is kept until
@@ -62,14 +62,25 @@ One-time setup:
 Each release (bump `version` in `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `package.json`):
 
 ```powershell
-$env:VORION_SIGN_PASSWORD = '<pfx password>'
-$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = '<updater key password>'
 npm run app:build
 ```
 
-Upload `VorionTrackerSetup.exe`, `latest.json` and `latest.yml` from
-`C:/vorion-build/target/release/bundle/nsis/` to a GitHub release `v<version>` in
-`VorionDevTeam/tracker-download`.
+Signing uses the Vorion Systems code-signing certificate from the Windows
+certificate store (Current User > Personal) when `VORION_SIGN_PASSWORD` is not
+set; the updater key has no password. Keep the same certificate: Electron
+1.2.0 agents only install an update signed by this publisher.
+
+Upload `HourKeeprTrackerSetup.exe`, `VorionTrackerSetup.exe` (same file, for
+old download links), `latest.json` and `latest.yml` from
+`C:/vorion-build/target/release/bundle/nsis/` to a GitHub release `v<version>`
+(title "HourKeepr Tracker <version>") in `VorionDevTeam/tracker-download`.
+
+Since 2.0.1 the app installs as **HourKeepr Tracker** in
+`C:\Program Files\HourKeepr Tracker`. The installer removes an Electron or
+Tauri build from the old `C:\Program Files\Vorion Tracker` folder in place and
+keeps the device enrollment. Internal names stay: the `VorionTrackerSupervisor`
+service, `VorionSupervisor.exe`, `%APPDATA%\Vorion Tracker`,
+`ProgramData\VorionTracker` and the app identifier.
 
 ### Migrating the existing Electron fleet
 
@@ -105,7 +116,7 @@ score, and how this build handles each:
 
 Still recommended before each release:
 
-1. Submit `VorionTrackerSetup.exe` to Microsoft as **software developer → incorrectly
+1. Submit `HourKeeprTrackerSetup.exe` to Microsoft as **software developer → incorrectly
    detected** at <https://www.microsoft.com/wdsi/filesubmission>.
 2. For managed devices, add Defender exclusions by **certificate/publisher** via
    Intune/GPO rather than by path.

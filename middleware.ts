@@ -35,7 +35,7 @@ export function middleware(req: NextRequest) {
 
   if (method === 'POST' && legacyUploadPaths.has(pathname)) {
     return NextResponse.json(
-      { error: 'Legacy upload endpoint disabled. Update the Vorion Tracker agent.' },
+      { error: 'Legacy upload endpoint disabled. Update the HourKeepr Tracker app.' },
       {
         status: 410,
         headers: {
