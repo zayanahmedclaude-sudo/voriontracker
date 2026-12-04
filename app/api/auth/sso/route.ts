@@ -42,7 +42,7 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
       ...(req.nextUrl.searchParams.get('email') ? { login_hint: String(req.nextUrl.searchParams.get('email')) } : {}),
     }).toString();
     const res = NextResponse.redirect(url.toString());
-    res.cookies.set('shiftora_sso', signStepToken({ state, nonce, verifier }, 'sso_state'), {
+    res.cookies.set('hourkeepr_sso', signStepToken({ state, nonce, verifier }, 'sso_state'), {
       httpOnly: true, secure: req.nextUrl.protocol === 'https:', sameSite: 'lax', path: '/api/auth/sso', maxAge: 600,
     });
     return res;

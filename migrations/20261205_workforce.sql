@@ -1,4 +1,4 @@
--- Workforce (Shiftora Phase 4): schedules, timesheets, payroll, projects.
+-- Workforce (HourKeepr Phase 4): schedules, timesheets, payroll, projects.
 -- Additive only: new tables, new columns, and a wider kind check on employee_requests.
 -- Safe to run more than once.
 

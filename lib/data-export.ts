@@ -1,4 +1,4 @@
-// Everything Shiftora keeps about one person, as rows a page turns into a CSV.
+// Everything HourKeepr keeps about one person, as rows a page turns into a CSV.
 // Used by "Download my data" (GET /api/me/data) and by Privacy & compliance
 // when it prepares the export for an employee's data request. Recording the
 // download in the audit log is the caller's job.

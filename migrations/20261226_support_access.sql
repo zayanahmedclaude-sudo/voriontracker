@@ -2,7 +2,7 @@
 -- desk → Access requests).
 --   Staff request access (reason, duration, read-only or full); the customer's
 --   admins approve or deny it in Settings → Security; approved access opens the
---   workspace as "Shiftora support" until expires_at. Platform owners can use
+--   workspace as "HourKeepr support" until expires_at. Platform owners can use
 --   break-glass (read-only, 1 hour, customer owner told at once).
 -- Additive; safe to run more than once.
 -- REVERT: DROP TABLE support_access;
@@ -33,16 +33,16 @@ CREATE INDEX IF NOT EXISTS support_access_ws_time ON public.support_access (work
 CREATE INDEX IF NOT EXISTS support_access_open ON public.support_access (status, expires_at) WHERE status IN ('pending', 'approved');
 
 -- Row-level security like every tenant table (20261224).
-GRANT SELECT, INSERT, UPDATE, DELETE ON public.support_access TO shiftora_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.support_access TO hourkeepr_app;
 ALTER TABLE public.support_access ENABLE ROW LEVEL SECURITY;
 DO $$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'support_access' AND policyname = 'tenant_isolation') THEN
-    CREATE POLICY tenant_isolation ON public.support_access AS PERMISSIVE FOR ALL TO shiftora_app
+    CREATE POLICY tenant_isolation ON public.support_access AS PERMISSIVE FOR ALL TO hourkeepr_app
       USING (workspace_id = public.app_ws()) WITH CHECK (workspace_id = public.app_ws());
   END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'support_access' AND policyname = 'tenant_guard') THEN
-    CREATE POLICY tenant_guard ON public.support_access AS RESTRICTIVE FOR ALL TO shiftora_app
+    CREATE POLICY tenant_guard ON public.support_access AS RESTRICTIVE FOR ALL TO hourkeepr_app
       USING (workspace_id = public.app_ws()) WITH CHECK (workspace_id = public.app_ws());
   END IF;
 END $$;

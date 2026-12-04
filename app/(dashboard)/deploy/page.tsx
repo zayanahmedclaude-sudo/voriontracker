@@ -133,7 +133,7 @@ export default function DeployPage() {
   const remind = async (p: any) => {
     if (!token) return;
     try {
-      await sendMessage(token, String(p.id), 'Install the Shiftora agent', 'Please install the Shiftora desktop agent on your work computer before your next shift. Ask your admin for the installer link if you don’t have it.', 'manager_message');
+      await sendMessage(token, String(p.id), 'Install the HourKeepr agent', 'Please install the HourKeepr desktop agent on your work computer before your next shift. Ask your admin for the installer link if you don’t have it.', 'manager_message');
       toast(`Reminder sent to ${p.name}`);
     } catch (e: any) { toast(e?.message || 'Reminder not sent', 'warn'); }
   };

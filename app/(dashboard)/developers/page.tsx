@@ -162,7 +162,7 @@ export default function DevelopersPage() {
 
   const hookFields = (h?: Hook) => hooks && (
     <>
-      <div className="fld"><label htmlFor="wh-u">URL</label><input id="wh-u" className="in mono" name="url" type="url" placeholder="https://example.com/shiftora" defaultValue={h?.url} /></div>
+      <div className="fld"><label htmlFor="wh-u">URL</label><input id="wh-u" className="in mono" name="url" type="url" placeholder="https://example.com/hourkeepr" defaultValue={h?.url} /></div>
       <div className="fld"><label htmlFor="wh-d">Description (optional)</label><input id="wh-d" className="in" name="description" maxLength={200} defaultValue={h?.description || ''} /></div>
       <div className="fld"><span className="note">Send these events</span>
         {hooks.events.filter((e) => e.key !== 'test.ping').map((e) => (
@@ -188,7 +188,7 @@ export default function DevelopersPage() {
       const r = await send<{ secret: string }>('/api/developers/webhooks', 'POST', { url: v.url, description: v.description, events });
       if (!r) return false;
       await loadHooks();
-      showOnce('Copy your signing secret now', r.secret, 'Secret', 'Use it to check the X-Shiftora-Signature header. You won’t see it again; you can rotate it later.');
+      showOnce('Copy your signing secret now', r.secret, 'Secret', 'Use it to check the X-HourKeepr-Signature header. You won’t see it again; you can rotate it later.');
     },
   });
 
@@ -275,12 +275,12 @@ export default function DevelopersPage() {
               {keys.can.d && k.status !== 'revoked' && <button type="button" className="btn sm d" onClick={() => revokeKey(k)}>Revoke</button>}
             </div>
           ))}
-          {!keys.keys.length && <div className="empty">{migrated ? 'No keys yet. Create one to read Shiftora data from your own systems.' : 'Keys can be created once the migration is applied.'}</div>}
+          {!keys.keys.length && <div className="empty">{migrated ? 'No keys yet. Create one to read HourKeepr data from your own systems.' : 'Keys can be created once the migration is applied.'}</div>}
         </div>
       </section>
       <section className="card pad">
         <div className="note" style={{ marginBottom: 8 }}>Example request</div>
-        <Code>{`curl "${base}/api/v1/timesheets?from=2026-11-16&to=2026-11-22" \\\n  -H "Authorization: Bearer $SHIFTORA_API_KEY"`}</Code>
+        <Code>{`curl "${base}/api/v1/timesheets?from=2026-11-16&to=2026-11-22" \\\n  -H "Authorization: Bearer $HOURKEEPR_API_KEY"`}</Code>
       </section>
     </>
   );
@@ -369,10 +369,10 @@ export default function DevelopersPage() {
     { scope: 'clients', path: '/api/v1/clients', params: [['status', 'active, paused, archived (optional)'], ['limit', ''], ['cursor', '']],
       example: '/api/v1/clients', fields: 'id, name, status, timeZone, hours { timeZone, start, end, workDays, since }, staffIds, followingHoursIds (no rates or invoices)' },
   ];
-  const verifySnippet = `// Node 18+: verify X-Shiftora-Signature before trusting a webhook.
+  const verifySnippet = `// Node 18+: verify X-HourKeepr-Signature before trusting a webhook.
 import crypto from 'node:crypto';
 
-export function verifyShiftora(rawBody, header, secret, toleranceSec = 300) {
+export function verifyHourKeepr(rawBody, header, secret, toleranceSec = 300) {
   const parts = Object.fromEntries(String(header).split(',').map((p) => p.split('=')));
   const t = Number(parts.t);
   if (!t || Math.abs(Date.now() / 1000 - t) > toleranceSec) return false; // replayed or stale
@@ -383,9 +383,9 @@ export function verifyShiftora(rawBody, header, secret, toleranceSec = 300) {
 }
 
 // Express: keep the raw body for the check.
-app.post('/shiftora', express.raw({ type: 'application/json' }), (req, res) => {
+app.post('/hourkeepr', express.raw({ type: 'application/json' }), (req, res) => {
   const raw = req.body.toString('utf8');
-  if (!verifyShiftora(raw, req.get('X-Shiftora-Signature'), process.env.SHIFTORA_WEBHOOK_SECRET)) return res.sendStatus(401);
+  if (!verifyHourKeepr(raw, req.get('X-HourKeepr-Signature'), process.env.HOURKEEPR_WEBHOOK_SECRET)) return res.sendStatus(401);
   const event = JSON.parse(raw); // { id, event, createdAt, workspaceId, data }
   res.sendStatus(200); // answer 2xx within 10 s; process the event afterwards
 });`;
@@ -414,7 +414,7 @@ app.post('/shiftora', express.raw({ type: 'application/json' }), (req, res) => {
             <thead><tr><th>Parameter</th><th>Value</th></tr></thead>
             <tbody>{e.params.map(([p, d]) => <tr key={p}><td className="mono">{p}</td><td className="note">{d || '—'}</td></tr>)}</tbody>
           </table>
-          <Code>{`curl "${base}${e.example}" \\\n  -H "Authorization: Bearer $SHIFTORA_API_KEY"`}</Code>
+          <Code>{`curl "${base}${e.example}" \\\n  -H "Authorization: Bearer $HOURKEEPR_API_KEY"`}</Code>
         </section>
       ))}
       <section className="card pad" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -422,10 +422,10 @@ app.post('/shiftora', express.raw({ type: 'application/json' }), (req, res) => {
         <span className="sub">Each event is a POST with a JSON body <span className="mono">{'{ id, event, createdAt, workspaceId, data }'}</span> and these headers:</span>
         <table>
           <tbody>
-            <tr><td className="mono">X-Shiftora-Event</td><td className="note">The event, e.g. request.approved</td></tr>
-            <tr><td className="mono">X-Shiftora-Delivery</td><td className="note">Delivery id (the same on retries; use it to ignore duplicates)</td></tr>
-            <tr><td className="mono">X-Shiftora-Signature</td><td className="note mono">t=&lt;unix seconds&gt;,v1=&lt;hex HMAC-SHA256(secret, t + &quot;.&quot; + raw body)&gt;</td></tr>
-            <tr><td className="mono">User-Agent</td><td className="note mono">Shiftora-Webhooks/1</td></tr>
+            <tr><td className="mono">X-HourKeepr-Event</td><td className="note">The event, e.g. request.approved</td></tr>
+            <tr><td className="mono">X-HourKeepr-Delivery</td><td className="note">Delivery id (the same on retries; use it to ignore duplicates)</td></tr>
+            <tr><td className="mono">X-HourKeepr-Signature</td><td className="note mono">t=&lt;unix seconds&gt;,v1=&lt;hex HMAC-SHA256(secret, t + &quot;.&quot; + raw body)&gt;</td></tr>
+            <tr><td className="mono">User-Agent</td><td className="note mono">HourKeepr-Webhooks/1</td></tr>
           </tbody>
         </table>
         <span className="sub">Answer with any 2xx within 10 seconds. Otherwise we retry after 1 min, 5 min, 30 min, 2 h, 6 h and 24 h. Redirects aren’t followed.</span>
@@ -438,7 +438,7 @@ app.post('/shiftora', express.raw({ type: 'application/json' }), (req, res) => {
 
   return (
     <>
-      <PageHead sub="Connect Shiftora to your own systems" title="Developers & API" />
+      <PageHead sub="Connect HourKeepr to your own systems" title="Developers & API" />
       {!migrated && <MigrationNote file={MIGRATION_FILE} />}
       <Chips options={TABS.map((t) => [t, t === 'API keys' ? keys.keys.filter((k) => k.status === 'active').length : t === 'Webhooks' ? hooks.webhooks.length : undefined] as const)} value={tab} onChange={setTab} />
       {tab === 'API keys' && keysTab}

@@ -73,7 +73,7 @@ export default function PlatformConsoleLayout({ children }: { children: ReactNod
             <div className="brand" style={{ padding: 6 }}>
               <span className="logo" style={{ background: PLAT_RED }}><Icon name="globe" size={18} color="#0C0F14" /></span>
               <span style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
-                <span className="disp" style={{ fontSize: 15, fontWeight: 600 }}>Shiftora Platform</span>
+                <span className="disp" style={{ fontSize: 15, fontWeight: 600 }}>HourKeepr Platform</span>
                 <span className="note">Staff console</span>
               </span>
             </div>

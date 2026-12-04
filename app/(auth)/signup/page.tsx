@@ -102,7 +102,7 @@ export default function SignupPage() {
     return (
       <AuthShell showLogin>
         <h1 style={{ fontSize: 26, margin: 0 }}>Sign-up is closed</h1>
-        <p className="sub" style={{ margin: 0 }}>New workspaces are set up by the Shiftora team right now. Ask us for one, or sign in if your company already uses Shiftora.</p>
+        <p className="sub" style={{ margin: 0 }}>New workspaces are set up by the HourKeepr team right now. Ask us for one, or sign in if your company already uses HourKeepr.</p>
         <Link className="btn p" href="/login" style={{ height: 46 }}>Log in</Link>
       </AuthShell>
     );
@@ -117,7 +117,7 @@ export default function SignupPage() {
     );
   }
 
-  const slugCmd = `ShiftoraSetup.exe /S /ENROLL=${done?.kind === 'created' && done.code ? done.code : '<your company code>'}`;
+  const slugCmd = `HourKeeprSetup.exe /S /ENROLL=${done?.kind === 'created' && done.code ? done.code : '<your company code>'}`;
   return (
     <AuthShell showLogin>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -181,7 +181,7 @@ export default function SignupPage() {
           <div className="fld"><label htmlFor="wz-ro">Invite them as</label>
             <select id="wz-ro" className="in" value={d.inviteRole} onChange={set('inviteRole')}>{[['employee', 'Employee'], ['admin', 'Admin'], ['hr', 'HR'], ['qa', 'QA']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
           </div>
-          <div className="note">You can skip this and invite people later from People.{info.approval ? ' Shiftora reviews new workspaces by hand; invitations go out once yours is approved.' : ` Your ${info.trialDays}-day trial starts now. No card needed.`}</div>
+          <div className="note">You can skip this and invite people later from People.{info.approval ? ' HourKeepr reviews new workspaces by hand; invitations go out once yours is approved.' : ` Your ${info.trialDays}-day trial starts now. No card needed.`}</div>
         </>}
 
         {step === 4 && done?.kind === 'created' && <>

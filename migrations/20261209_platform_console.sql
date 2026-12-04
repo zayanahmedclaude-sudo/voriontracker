@@ -1,4 +1,4 @@
--- Platform console foundation (Shiftora Phase 7, step P1).
+-- Platform console foundation (HourKeepr Phase 7, step P1).
 -- Additive only: expands `workspaces` and creates the platform tables used by
 -- the staff console (staff, roles, sessions, audit, settings, entitlements,
 -- signup requests, feature flags). Nothing existing is renamed, dropped or
@@ -79,7 +79,7 @@ CREATE TABLE IF NOT EXISTS workspace_entitlements (
 INSERT INTO workspace_entitlements (workspace_id) VALUES ('00000000-0000-0000-0000-000000000001')
 ON CONFLICT (workspace_id) DO NOTHING;
 
--- 3. Platform staff (Shiftora's own team; never a tenant profile) -------------
+-- 3. Platform staff (HourKeepr's own team; never a tenant profile) -------------
 -- Permission keys match the prototype's Staff & access matrix.
 CREATE TABLE IF NOT EXISTS platform_staff_roles (
   key          TEXT PRIMARY KEY,
@@ -175,7 +175,7 @@ CREATE TRIGGER platform_audit_no_truncate
 -- flow (7.5) ship. Each new workspace needs approval by default.
 CREATE TABLE IF NOT EXISTS platform_settings (
   id                      INTEGER PRIMARY KEY DEFAULT 1,
-  product_name            TEXT NOT NULL DEFAULT 'Shiftora',
+  product_name            TEXT NOT NULL DEFAULT 'HourKeepr',
   support_email           TEXT,
   default_region          TEXT NOT NULL DEFAULT 'default',
   default_plan            TEXT,
@@ -185,7 +185,7 @@ CREATE TABLE IF NOT EXISTS platform_settings (
   blocked_email_domains   TEXT[] NOT NULL DEFAULT ARRAY['gmail.com','yahoo.com','outlook.com','hotmail.com'],
   trial_days              INTEGER NOT NULL DEFAULT 14 CHECK (trial_days BETWEEN 0 AND 90),
   maintenance_mode        BOOLEAN NOT NULL DEFAULT FALSE,
-  maintenance_message     TEXT NOT NULL DEFAULT 'Shiftora is read-only for a short upgrade. Desktop apps keep recording and sync afterwards.',
+  maintenance_message     TEXT NOT NULL DEFAULT 'HourKeepr is read-only for a short upgrade. Desktop apps keep recording and sync afterwards.',
   staff_ip_allow          CIDR[] NOT NULL DEFAULT '{}',
   min_agent_version       TEXT,
   updated_at              TIMESTAMPTZ NOT NULL DEFAULT NOW(),

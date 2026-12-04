@@ -23,7 +23,7 @@ export async function GET(req: NextRequest) {
           LEFT JOIN platform_staff s ON s.id = a.created_by
           LEFT JOIN workspaces w ON a.audience_type = 'tenant' AND w.id::text = a.audience_value
          ORDER BY a.created_at DESC LIMIT 100`),
-    pq(`SELECT id, name FROM workspaces WHERE deleted_at IS NULL ORDER BY is_platform_home DESC, name`),
+    pq(`SELECT id, name FROM workspaces WHERE deleted_at IS NULL ORDER BY name`),
   ]);
   return pOk({ items, tenants, plans: PLANS, canPublish: staff.permissions.includes('support_sessions') });
 }

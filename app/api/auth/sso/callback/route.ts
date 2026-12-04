@@ -14,13 +14,13 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
   const origin = appOrigin(req);
   const fail = (msg: string) => {
     const res = NextResponse.redirect(new URL(`/login?sso_error=${encodeURIComponent(msg)}`, origin));
-    res.cookies.delete({ name: 'shiftora_sso', path: '/api/auth/sso' });
+    res.cookies.delete({ name: 'hourkeepr_sso', path: '/api/auth/sso' });
     return res;
   };
 
   const params = req.nextUrl.searchParams;
   if (params.get('error')) return fail(params.get('error_description') || 'Sign-in was cancelled.');
-  const saved = verifyStepToken<{ state: string; nonce: string; verifier: string }>(req.cookies.get('shiftora_sso')?.value || '', 'sso_state');
+  const saved = verifyStepToken<{ state: string; nonce: string; verifier: string }>(req.cookies.get('hourkeepr_sso')?.value || '', 'sso_state');
   if (!saved || !params.get('code') || params.get('state') !== saved.state) return fail('Sign-in expired. Please try again.');
 
   try {
@@ -31,14 +31,14 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
     if (!domainAllowed(settings.sso, email)) return fail(`${email} isn’t in an allowed domain for this workspace.`);
 
     const profile = await loadLoginProfile({ email });
-    if (!profile) return fail(`There’s no Shiftora account for ${email}. Ask your admin to invite you.`);
+    if (!profile) return fail(`There’s no HourKeepr account for ${email}. Ask your admin to invite you.`);
     if (isInactiveAccountStatus(profile.account_status)) return fail('This account is inactive. Please contact a super admin.');
     if (!canAccessWebApp(normalizeRole(profile.role))) return fail('Your role signs in through the desktop app, not the web.');
 
-    // The identity provider handles its own second factor, so no Shiftora code is asked here.
+    // The identity provider handles its own second factor, so no HourKeepr code is asked here.
     const { token } = sessionBody(profile);
     const res = NextResponse.redirect(new URL(`/login/sso#token=${encodeURIComponent(token)}`, origin));
-    res.cookies.delete({ name: 'shiftora_sso', path: '/api/auth/sso' });
+    res.cookies.delete({ name: 'hourkeepr_sso', path: '/api/auth/sso' });
     console.log('[auth:sso] Signed in', { email, role: profile.role });
     return res;
   } catch (e: any) {

@@ -1,6 +1,6 @@
 'use client';
 
-// Shown on every page while Shiftora support is inside the workspace
+// Shown on every page while HourKeepr support is inside the workspace
 // (token with a `support` claim, lib/support-access). "End session" signs the
 // support browser out; the access itself is ended from the console or by the
 // customer in Settings → Security.
@@ -31,7 +31,7 @@ export function SupportSessionBanner() {
     <div className="preview" role="status" style={{ marginBottom: 14 }}>
       <Icon name="eye" size={16} />
       <span style={{ flex: 1 }}>
-        Shiftora support session by <b>{claim.support.staff}</b> · {claim.support.scope === 'read' ? 'read-only' : 'full access'}{ends ? ` · ends ${ends}` : ''}. Every action is written to the platform audit log and shown to the customer.
+        HourKeepr support session by <b>{claim.support.staff}</b> · {claim.support.scope === 'read' ? 'read-only' : 'full access'}{ends ? ` · ends ${ends}` : ''}. Every action is written to the platform audit log and shown to the customer.
       </span>
       <button type="button" className="btn sm" onClick={() => { logout(); router.replace('/login'); }}>End session</button>
     </div>

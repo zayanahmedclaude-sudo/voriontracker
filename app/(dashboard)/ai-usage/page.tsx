@@ -163,7 +163,7 @@ export default function AiUsagePage() {
             </div>
           ))}
           {!data.teams.length && <div className="empty">No active tracked people.</div>}
-          <div className="note">Only tool names and time are recorded. Shiftora never reads prompts or answers.</div>
+          <div className="note">Only tool names and time are recorded. HourKeepr never reads prompts or answers.</div>
         </section>
       </div>
 

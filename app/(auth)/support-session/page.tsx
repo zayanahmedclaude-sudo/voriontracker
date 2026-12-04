@@ -1,6 +1,6 @@
 'use client';
 
-// Landing page for a Shiftora support session opened from the platform console
+// Landing page for a HourKeepr support session opened from the platform console
 // (Support access → Open workspace). The session arrives in the URL fragment,
 // which browsers never send to a server; it's stored like a normal sign-in and
 // the fragment is removed from the address bar straight away.

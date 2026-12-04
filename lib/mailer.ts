@@ -19,13 +19,13 @@ const SMTP_PORT = Number(getMailSetting('SMTP_PORT', getMailSetting('GMAIL_PORT'
 const SMTP_USER = getMailSetting('SMTP_USER', getMailSetting('GMAIL_USER', ''));
 const SMTP_PASS = getMailSetting('SMTP_PASS', getMailSetting('GMAIL_APP_PASSWORD', getMailSetting('GMAIL_PASS', '')));
 const SMTP_FROM_EMAIL = getMailSetting('SMTP_FROM_EMAIL', getMailSetting('GMAIL_FROM', SMTP_USER));
-const SMTP_FROM_NAME = getMailSetting('SMTP_FROM_NAME', getMailSetting('GMAIL_FROM_NAME', 'Shiftora'));
+const SMTP_FROM_NAME = getMailSetting('SMTP_FROM_NAME', getMailSetting('GMAIL_FROM_NAME', 'HourKeepr'));
 const APP_URL = (process.env.APP_URL || process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000').replace(/\/$/, '');
 const SMTP_SECURE = getBooleanSetting('SMTP_SECURE', SMTP_PORT === 465);
 const SMTP_REQUIRE_TLS = getBooleanSetting('SMTP_REQUIRE_TLS', true);
 
 /** Product name in every email. The support address stays configurable until the domain is chosen (D9). */
-const BRAND = 'Shiftora';
+const BRAND = 'HourKeepr';
 const SUPPORT_EMAIL = getMailSetting('SUPPORT_EMAIL', 'support@vorionsystems.com');
 
 let transporter: nodemailer.Transporter | null = null;
@@ -77,8 +77,8 @@ function linkFallback(href: string) {
 }
 
 /**
- * Shared Shiftora email layout. The header is a text wordmark (the prototype's
- * lime mark + "shiftora"), not an image, so it shows even when images are blocked.
+ * Shared HourKeepr email layout. The header is a text wordmark (the prototype's
+ * lime mark + "HourKeepr"), not an image, so it shows even when images are blocked.
  */
 function brandedEmail(opts: { title: string; preheader: string; body: string }) {
   const year = new Date().getFullYear();
@@ -101,8 +101,8 @@ function brandedEmail(opts: { title: string; preheader: string; body: string }) 
           <tr>
             <td style="padding:22px 32px;background-color:#0C0F14;">
               <table role="presentation" cellpadding="0" cellspacing="0"><tr>
-                <td style="width:30px;height:30px;background-color:#D4F65A;border-radius:8px;text-align:center;vertical-align:middle;font-family:${FONT};font-size:17px;font-weight:700;color:#0C0F14;">s</td>
-                <td style="padding-left:10px;font-family:${FONT};font-size:19px;font-weight:700;letter-spacing:-0.3px;color:#F1F3F6;">shiftora</td>
+                <td style="width:30px;height:30px;background-color:#D4F65A;border-radius:8px;text-align:center;vertical-align:middle;font-family:${FONT};font-size:17px;font-weight:700;color:#0C0F14;">H</td>
+                <td style="padding-left:10px;font-family:${FONT};font-size:19px;font-weight:700;letter-spacing:-0.3px;color:#F1F3F6;">HourKeepr</td>
               </tr></table>
             </td>
           </tr>

@@ -11,7 +11,7 @@ export const dynamic = 'force-dynamic';
 // Staff sign-in, step 1 (email + password). Always continues to a two-step
 // code: { mfa: 'verify' | 'setup', mfaToken }. DELETE signs out.
 
-const NO_MATCH = 'That email and password don’t match a Shiftora staff account.';
+const NO_MATCH = 'That email and password don’t match a HourKeepr staff account.';
 
 export async function POST(req: NextRequest) {
   let body: any;

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Manual migration runner (Shiftora Phase 7). Nothing in the app calls this;
+// Manual migration runner (HourKeepr Phase 7). Nothing in the app calls this;
 // schema changes only ever happen when a person runs it.
 //
 //   node scripts/run-migration.cjs <file.sql> [dryrun|apply] [--url-env NAME]

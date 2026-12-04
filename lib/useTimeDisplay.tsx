@@ -15,7 +15,7 @@ import { fmtDate, fmtDateTime, fmtDay, fmtSpan, fmtTime, fmtClock, type LocalePr
 import { workspaceTimeZone } from './shifts';
 
 export type TimeDisplay = 'my' | 'workspace' | 'shift';
-const KEY = 'shiftora-time-display';
+const KEY = 'hourkeepr-time-display';
 
 const browserZone = () => {
   try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; }

@@ -140,12 +140,12 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
         [user.sub, kind, reason, wsId()],
       );
       summary = kind === 'data_export' ? 'asked for a copy of their data' : 'asked to delete their monitoring data';
-      notifyIntegrations('employee_request', `${user.name || 'An employee'} ${summary}. Answer it in Shiftora → Privacy & compliance → Data requests.`);
+      notifyIntegrations('employee_request', `${user.name || 'An employee'} ${summary}. Answer it in HourKeepr → Privacy & compliance → Data requests.`);
       return ok({ id: row.id, status: row.status }, 201);
     } else {
       return err('Unknown request type', 400);
     }
-    notifyIntegrations('employee_request', `${user.name || 'An employee'} ${summary}. Review it in Shiftora → Employee requests.`);
+    notifyIntegrations('employee_request', `${user.name || 'An employee'} ${summary}. Review it in HourKeepr → Employee requests.`);
     return ok({ id: row.id, status: row.status }, 201);
   } catch (e) {
     const code = (e as any)?.code;

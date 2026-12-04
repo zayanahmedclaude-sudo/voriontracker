@@ -22,7 +22,7 @@ export function validateWebhookUrl(kind: IntegrationKind, raw: string) {
 
 async function post(kind: IntegrationKind, url: string, text: string, event: string) {
   const body = kind === 'webhook'
-    ? { event, text, at: new Date().toISOString(), source: 'shiftora' }
+    ? { event, text, at: new Date().toISOString(), source: 'hourkeepr' }
     : { text };
   const res = await fetch(url, {
     method: 'POST',
@@ -37,7 +37,7 @@ async function post(kind: IntegrationKind, url: string, text: string, event: str
 export async function sendTest(kind: IntegrationKind, integrations: Integrations) {
   const target = integrations[kind];
   if (!target?.url) throw new Error('Not connected');
-  await post(kind, target.url, 'Shiftora is connected. Alerts and access requests will appear here.', 'test');
+  await post(kind, target.url, 'HourKeepr is connected. Alerts and access requests will appear here.', 'test');
 }
 
 /** Fire-and-forget notification to every connected integration. */

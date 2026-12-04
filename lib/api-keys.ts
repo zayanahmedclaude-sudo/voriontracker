@@ -88,7 +88,7 @@ export function keyStatus(row: { revoked_at?: unknown; expires_at?: unknown }, n
 // ---------------------------------------------------------------- rate limit
 
 type Window = { window: number; count: number };
-const RL_KEY = Symbol.for('shiftora.apiRateLimit');
+const RL_KEY = Symbol.for('hourkeepr.apiRateLimit');
 function windows(): Map<string, Window> {
   const g = globalThis as any;
   if (!g[RL_KEY]) g[RL_KEY] = new Map<string, Window>();

@@ -19,9 +19,9 @@ export function AuthShell({ children, showLogin = false }: { children: ReactNode
   return (
     <div className="site">
       <header className="sitehd">
-        <Link href="/login" className="brand" style={{ color: 'inherit', padding: 0 }} aria-label="Shiftora">
+        <Link href="/login" className="brand" style={{ color: 'inherit', padding: 0 }} aria-label="HourKeepr">
           <span className="logo"><Mark size={23} /></span>
-          <span className="disp" style={{ fontSize: 17, fontWeight: 600, letterSpacing: '-.02em' }}>shiftora</span>
+          <span className="disp" style={{ fontSize: 17, fontWeight: 600, letterSpacing: '-.02em' }}>HourKeepr</span>
         </Link>
         <div className="row">
           <button type="button" className="btn gh" onClick={toggle} aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}>

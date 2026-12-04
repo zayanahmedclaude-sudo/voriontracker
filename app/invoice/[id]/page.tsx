@@ -57,7 +57,7 @@ export default function InvoicePage() {
   return (
     <main style={{ maxWidth: 820, margin: '0 auto', padding: '32px 16px', display: 'flex', flexDirection: 'column', gap: 18 }}>
       <div className="row" style={{ justifyContent: 'space-between' }}>
-        <div className="row" style={{ gap: 10 }}><Mark size={28} /><b style={{ fontSize: 18 }}>{inv.company_name || 'Shiftora'}</b></div>
+        <div className="row" style={{ gap: 10 }}><Mark size={28} /><b style={{ fontSize: 18 }}>{inv.company_name || 'HourKeepr'}</b></div>
         {!printing && <button type="button" className="btn p" onClick={print}><Icon name="download" size={14} color="#0C0F14" />Print or save as PDF</button>}
       </div>
       <section className="card pad" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>

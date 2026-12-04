@@ -15,9 +15,9 @@ export function PlatformAuthShell({ children }: { children: ReactNode }) {
   return (
     <div className="site plat">
       <header className="sitehd">
-        <Link href="/platform/login" className="brand" style={{ color: 'inherit', padding: 0 }} aria-label="Shiftora Platform">
+        <Link href="/platform/login" className="brand" style={{ color: 'inherit', padding: 0 }} aria-label="HourKeepr Platform">
           <span className="logo" style={{ background: PLAT_RED }}><Icon name="globe" size={18} color="#0C0F14" /></span>
-          <span className="disp" style={{ fontSize: 17, fontWeight: 600 }}>Shiftora Platform</span>
+          <span className="disp" style={{ fontSize: 17, fontWeight: 600 }}>HourKeepr Platform</span>
         </Link>
         <button type="button" className="btn gh" onClick={toggle} aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}>
           <Icon name={theme === 'light' ? 'moon' : 'sun'} size={15} />

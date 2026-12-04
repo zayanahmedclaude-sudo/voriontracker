@@ -1,4 +1,4 @@
-// Per-workspace data retention and erasure (Shiftora Phase 6).
+// Per-workspace data retention and erasure (HourKeepr Phase 6).
 //
 // Who deletes what:
 //   - Screenshots: lib/screenshot-retention.ts (GET /api/cron/screenshot-retention)

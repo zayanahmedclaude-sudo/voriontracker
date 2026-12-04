@@ -1,4 +1,4 @@
-// Activity integrity (Shiftora Phase 6): spot mouse jigglers, auto-clickers
+// Activity integrity (HourKeepr Phase 6): spot mouse jigglers, auto-clickers
 // and scripted input from the input statistics the desktop app sends every
 // ~5 minutes (POST /api/agent/input-stats). Pure functions only (no database),
 // so they can be unit-tested; the routes do the storage.

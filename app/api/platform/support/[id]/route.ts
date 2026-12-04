@@ -35,7 +35,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     const token = mintSupportToken(row, { id: w.owner_id });
     return pOk({
       token,
-      user: { id: w.owner_id, name: `Shiftora support · ${staff.name}`, email: staff.email, role: 'superadmin', teamId: null },
+      user: { id: w.owner_id, name: `HourKeepr support · ${staff.name}`, email: staff.email, role: 'superadmin', teamId: null },
       expiresAt: row.expires_at,
     });
   }

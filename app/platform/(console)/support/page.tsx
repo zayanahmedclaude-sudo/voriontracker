@@ -15,7 +15,7 @@ type Req = {
   duration_min: number; status: string; break_glass: boolean; requested_at: string; decided_by_name: string | null;
   expires_at: string | null; ended_at: string | null; ended_by: string | null; opened_count: number;
 };
-type Tenant = { id: string; name: string; is_platform_home: boolean; status: string };
+type Tenant = { id: string; name: string; status: string };
 type Data = { requests: Req[]; canBreakGlass: boolean; durations: number[]; migrationNeeded?: boolean };
 
 const human = (m: number) => (m >= 60 ? `${m / 60} hour${m === 60 ? '' : 's'}` : `${m} minutes`);
@@ -34,7 +34,7 @@ function SupportPage() {
   }, []);
   useEffect(() => {
     load();
-    pfetch<{ tenants: Tenant[] }>('/api/platform/tenants').then((d) => setTenants(d.tenants.filter((t) => !t.is_platform_home))).catch(() => setTenants([]));
+    pfetch<{ tenants: Tenant[] }>('/api/platform/tenants').then((d) => setTenants(d.tenants)).catch(() => setTenants([]));
   }, [load]);
 
   const act = async (r: Req, action: 'open' | 'end' | 'cancel') => {

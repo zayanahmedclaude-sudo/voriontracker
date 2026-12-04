@@ -1,7 +1,7 @@
 {
-  "name": "Shiftora",
-  "short_name": "Shiftora",
-  "description": "Every shift, in the open. Time tracking and activity monitoring for your team.",
+  "name": "HourKeepr",
+  "short_name": "HourKeepr",
+  "description": "Every hour, in the open. Time tracking and activity monitoring for your team.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
@@ -9,19 +9,19 @@
   "theme_color": "#0C0F14",
   "icons": [
     {
-      "src": "/brand/shiftora-app-icon-192.png",
+      "src": "/brand/hourkeepr-app-icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/brand/shiftora-app-icon-512.png",
+      "src": "/brand/hourkeepr-app-icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/brand/shiftora-app-icon-512.png",
+      "src": "/brand/hourkeepr-app-icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"

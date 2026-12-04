@@ -35,7 +35,7 @@ const LABEL: Record<keyof Entitlements, string> = { ai: 'Pulse AI', liveView: 'L
 export async function featureOffResponse(feature: keyof Entitlements, workspaceId = currentWorkspaceId()): Promise<NextResponse | null> {
   if ((await getEntitlements(workspaceId))[feature]) return null;
   return NextResponse.json(
-    { error: `${LABEL[feature]} isn’t included for your company. Contact Shiftora to turn it on.`, code: 'feature_disabled', feature },
+    { error: `${LABEL[feature]} isn’t included for your company. Contact HourKeepr to turn it on.`, code: 'feature_disabled', feature },
     { status: 403, headers: { 'Cache-Control': 'no-store' } },
   );
 }

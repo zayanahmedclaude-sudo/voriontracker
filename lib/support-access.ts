@@ -31,7 +31,7 @@ export function supportState(r: Pick<SupportRow, 'status' | 'expires_at'>) {
 export function mintSupportToken(row: SupportRow, owner: { id: string }) {
   const seconds = Math.max(60, Math.floor((new Date(row.expires_at!).getTime() - Date.now()) / 1000));
   const payload: TokenPayload & { support: SupportClaim } = {
-    sub: owner.id, role: 'superadmin', teamId: null, name: `Shiftora support · ${row.staff_name}`,
+    sub: owner.id, role: 'superadmin', teamId: null, name: `HourKeepr support · ${row.staff_name}`,
     ws: row.workspace_id || DEFAULT_WORKSPACE_ID,
     support: { id: row.id, staff: row.staff_name, scope: row.scope },
   };

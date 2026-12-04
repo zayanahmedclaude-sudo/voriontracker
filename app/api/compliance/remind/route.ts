@@ -28,7 +28,7 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
     let sent = 0;
     for (const p of pending) {
       if (await messageEmployee(p.id, user, 'Please acknowledge the monitoring notice',
-        `Please read and acknowledge the ${current.version > 1 ? 'updated ' : ''}monitoring notice in the Shiftora desktop app.`,
+        `Please read and acknowledge the ${current.version > 1 ? 'updated ' : ''}monitoring notice in the HourKeepr desktop app.`,
         { notice_version: current.version })) sent += 1;
     }
     return ok({ sent, pending: pending.length });

@@ -48,7 +48,7 @@ export default function InboxPage() {
         <section className="card">
           <div className="list">
             {list.length ? list.map((m) => {
-              const from = m.from || 'Shiftora';
+              const from = m.from || 'HourKeepr';
               return (
                 <div className="li" key={m.id} style={{ alignItems: 'flex-start', ...(m.read ? {} : { background: 'rgba(212,246,90,.04)' }) }}>
                   <span className="av">{initials(from)}</span>

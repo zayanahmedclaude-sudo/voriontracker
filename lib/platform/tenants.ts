@@ -49,7 +49,7 @@ export async function workspaceUsage(workspaceId: string): Promise<Usage | null>
 
 export const TENANT_COLUMNS = `
   w.id, w.name, w.slug, w.status, w.plan, w.seat_limit, w.region, w.trial_ends_at, w.created_at,
-  w.is_platform_home, w.suspended_at, w.suspended_reason, w.deleted_at,
+  w.suspended_at, w.suspended_reason, w.deleted_at,
   o.full_name AS owner_name, o.email AS owner_email,
   e.ai_enabled, e.live_view_enabled, e.screenshots_enabled, e.usb_monitoring_enabled, e.screenshot_retention_days,
   COALESCE(to_jsonb(e)->>'update_ring', 'stable') AS update_ring`;

@@ -1,4 +1,4 @@
--- Insights & protection (Shiftora Phase 6): AI tool usage, activity
+-- Insights & protection (HourKeepr Phase 6): AI tool usage, activity
 -- integrity, privacy & compliance (retention, legal holds, monitoring notice
 -- versions and consent, employee data requests), developer API keys and
 -- signed webhooks, incident alert rules and Briefing pins.

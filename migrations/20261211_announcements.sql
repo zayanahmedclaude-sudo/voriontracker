@@ -1,4 +1,4 @@
--- Platform announcements (Shiftora Phase 7, P5; prototype pAnnounce).
+-- Platform announcements (HourKeepr Phase 7, P5; prototype pAnnounce).
 -- Staff publish a message to every tenant, the tenants on one plan, or one
 -- tenant. Shown as an in-app banner; email delivery comes later.
 -- Needs 20261209_platform_console.sql first. Additive. Safe to run more than once.

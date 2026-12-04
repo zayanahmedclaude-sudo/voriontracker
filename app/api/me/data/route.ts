@@ -7,7 +7,7 @@ import { tenantRoute } from '@/lib/tenant-context';
 
 export const dynamic = 'force-dynamic';
 
-// "Download my data": everything Shiftora keeps about the signed-in person,
+// "Download my data": everything HourKeepr keeps about the signed-in person,
 // as rows the page turns into a CSV (built by lib/data-export.ts, shared with
 // Privacy & compliance data requests). The download is recorded in the audit log.
 

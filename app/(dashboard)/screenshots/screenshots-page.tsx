@@ -15,7 +15,7 @@ import { csvTimestamp, localDate, zoneShort } from '@/lib/format';
 import { Icon, downloadText, toCsv, useUI, type Tone } from '@/components/ui';
 
 const PER_PAGE = 24;
-const BLUR_KEY = 'shiftora-privacy-blur';
+const BLUR_KEY = 'hourkeepr-privacy-blur';
 
 type Shot = {
   id: string; employee_id?: string; user_name?: string; captured_at: string; active_app?: string | null;

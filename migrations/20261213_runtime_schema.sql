@@ -1,4 +1,4 @@
--- Runtime schema moved into a migration (Shiftora Phase 7.0 M1).
+-- Runtime schema moved into a migration (HourKeepr Phase 7.0 M1).
 --
 -- What: every CREATE / ALTER / DROP CONSTRAINT statement that the app used to
 -- run at request time from the ensure*Schema() helpers in lib/schema.ts,

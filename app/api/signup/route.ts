@@ -42,7 +42,7 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
   try { body = await req.json(); } catch { return err('Invalid request', 400); }
   try {
     const settings = await loadSignupSettings();
-    if (!settings.signup_enabled) return err('Sign-up is closed right now. Contact Shiftora to get a workspace.', 403);
+    if (!settings.signup_enabled) return err('Sign-up is closed right now. Contact HourKeepr to get a workspace.', 403);
     const input = cleanWorkspaceInput(body);
     const password = String(body?.password || '');
     if (password.length < 8 || password.length > 200) throw new SignupError('Choose a password with at least 8 characters');
@@ -62,7 +62,7 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
         [input.company, input.ownerName, input.ownerEmail, input.seatLimit, input.region,
           JSON.stringify({ ...input, passwordHash, invites, inviteRole })],
       );
-      return ok({ status: 'pending', message: 'Thanks! Shiftora reviews new workspaces by hand. You’ll get an email when yours is ready.' }, 201);
+      return ok({ status: 'pending', message: 'Thanks! HourKeepr reviews new workspaces by hand. You’ll get an email when yours is ready.' }, 201);
     }
 
     const created = await createWorkspace({

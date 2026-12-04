@@ -30,7 +30,7 @@ export async function POST(req: NextRequest) {
       if (s.totp_enabled) return pErr('Two-step sign-in is already set up for this account.', 409);
       const secret = newTotpSecret();
       await pq(`UPDATE platform_staff SET totp_secret = $2, updated_at = now() WHERE id = $1`, [staffId, encryptSecret(secret)]);
-      return pOk({ secret, uri: otpauthUri(secret, s.email, 'Shiftora Platform') });
+      return pOk({ secret, uri: otpauthUri(secret, s.email, 'HourKeepr Platform') });
     }
 
     if (limited(k)) return pErr('Too many wrong codes. Wait 15 minutes and try again.', 429);

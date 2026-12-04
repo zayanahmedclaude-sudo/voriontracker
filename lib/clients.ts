@@ -1,4 +1,4 @@
-// Clients (Shiftora Phase 5): client accounts, their working hours and time
+// Clients (HourKeepr Phase 5): client accounts, their working hours and time
 // zone, assigned staff, portal users, hours per client and invoices.
 // Every hour figure comes from the same daily report the Timeline uses
 // (getAllDailyRows), and project time from the Projects rules, so the

@@ -59,16 +59,18 @@ export function verifyTotp(secretB32: string, code: string, lastStep?: number | 
   return null;
 }
 
-export function otpauthUri(secretB32: string, account: string, issuer = 'Shiftora') {
+export function otpauthUri(secretB32: string, account: string, issuer = 'HourKeepr') {
   const label = encodeURIComponent(`${issuer}:${account}`);
   return `otpauth://totp/${label}?secret=${secretB32}&issuer=${encodeURIComponent(issuer)}&algorithm=SHA1&digits=6&period=${STEP_SEC}`;
 }
 
-function key() {
+function key(salt = 'hourkeepr-mfa') {
   const material = process.env.MFA_ENCRYPTION_KEY || process.env.JWT_SECRET;
   if (!material) throw new Error('MFA_ENCRYPTION_KEY or JWT_SECRET must be set');
-  return crypto.createHash('sha256').update(`shiftora-mfa:${material}`).digest();
+  return crypto.createHash('sha256').update(`${salt}:${material}`).digest();
 }
+// Secrets saved before the rename were encrypted under the old product salt.
+const LEGACY_MFA_SALT = 'shiftora-mfa';
 
 export function encryptSecret(plain: string) {
   const iv = crypto.randomBytes(12);
@@ -80,9 +82,12 @@ export function encryptSecret(plain: string) {
 export function decryptSecret(stored: string) {
   const [v, iv, tag, data] = String(stored || '').split(':');
   if (v !== 'v1' || !iv || !tag || !data) throw new Error('Unreadable two-step secret');
-  const d = crypto.createDecipheriv('aes-256-gcm', key(), Buffer.from(iv, 'base64'));
-  d.setAuthTag(Buffer.from(tag, 'base64'));
-  return Buffer.concat([d.update(Buffer.from(data, 'base64')), d.final()]).toString('utf8');
+  const open = (k: Buffer) => {
+    const d = crypto.createDecipheriv('aes-256-gcm', k, Buffer.from(iv, 'base64'));
+    d.setAuthTag(Buffer.from(tag, 'base64'));
+    return Buffer.concat([d.update(Buffer.from(data, 'base64')), d.final()]).toString('utf8');
+  };
+  try { return open(key()); } catch { return open(key(LEGACY_MFA_SALT)); }
 }
 
 /** Ten single-use recovery codes; only their hashes are stored. */
