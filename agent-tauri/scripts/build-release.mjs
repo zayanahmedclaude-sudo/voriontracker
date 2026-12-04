@@ -64,6 +64,9 @@ if (fast && !process.env.VORION_SIGN_PASSWORD) {
   console.warn('[build] FAST TEST BUILD: unsigned, not for distribution.');
 }
 if (!tauriEnv.TAURI_SIGNING_PRIVATE_KEY && fs.existsSync(keyPath)) tauriEnv.TAURI_SIGNING_PRIVATE_KEY = fs.readFileSync(keyPath, 'utf8');
+// updater.key was generated without a password; an unset variable would make
+// the Tauri CLI stop and prompt for one.
+if (tauriEnv.TAURI_SIGNING_PRIVATE_KEY_PASSWORD === undefined) tauriEnv.TAURI_SIGNING_PRIVATE_KEY_PASSWORD = '';
 
 // 1. Supervisor
 const sup = path.join(root, 'supervisor');
@@ -85,13 +88,14 @@ const conf = JSON.parse(fs.readFileSync(path.join(root, 'src-tauri', 'tauri.conf
 // Matches src-tauri/.cargo/config.toml (short path avoids MAX_PATH issues).
 const nsisDir = `C:/vorion-build/target/${fast ? 'release-fast' : 'release'}/bundle/nsis`;
 if (fast) {
-  const setup = fs.readdirSync(nsisDir).find((f) => f.endsWith('-setup.exe'));
+  const setup = fs.readdirSync(nsisDir).find((f) => f.endsWith(`_${conf.version}_x64-setup.exe`));
   if (!setup) throw new Error(`No installer found in ${nsisDir}`);
   fs.copyFileSync(path.join(nsisDir, setup), path.join(nsisDir, 'VorionTrackerSetup-TEST.exe'));
   console.log(`\n[build] Test installer: ${nsisDir}/VorionTrackerSetup-TEST.exe\n(No latest.json/latest.yml written: test builds are not for release.)`);
   process.exit(0);
 }
-const installer = fs.readdirSync(nsisDir).find((f) => f.endsWith('-setup.exe'));
+// The output folder keeps installers from earlier versions: take this version's.
+const installer = fs.readdirSync(nsisDir).find((f) => f.endsWith(`_${conf.version}_x64-setup.exe`));
 const sigFile = installer && path.join(nsisDir, `${installer}.sig`);
 if (!installer || !fs.existsSync(sigFile)) throw new Error('Installer or updater signature missing; is TAURI_SIGNING_PRIVATE_KEY set?');
 const publishedName = 'VorionTrackerSetup.exe';
