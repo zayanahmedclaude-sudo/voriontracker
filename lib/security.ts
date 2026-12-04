@@ -1,5 +1,8 @@
 import { queryRows, sql, withTransaction, wsId } from './db';
 import { checkRuntimeSchema } from './schema';
+import { requireBlockedDomain } from './blocked-domain';
+
+export { normalizeBlockedDomain, InvalidBlockedDomainError } from './blocked-domain';
 
 export type PolicyScopeType = 'global' | 'department' | 'employee';
 
@@ -640,6 +643,7 @@ export async function createBlockedWebsite(input: {
   departmentId?: string | null;
   employeeEmail?: string | null;
 }): Promise<BlockedWebsiteRecord> {
+  const domain = requireBlockedDomain(input.domain);
   await ensureSecuritySchema();
   const scopeType = normalizeScopeType(input.scopeType);
   const departmentId = scopeType === 'global' ? null : (input.departmentId || null);
@@ -651,7 +655,7 @@ export async function createBlockedWebsite(input: {
   if (scopeType === 'employee' && departmentId && employeeEmail) await assertEmployeeBelongsToDepartment(employeeEmail, departmentId);
   const rows = await sql`
     INSERT INTO blocked_websites (domain, reason, enabled, scope_type, department_id, employee_email, workspace_id)
-    VALUES (${input.domain}, ${input.reason || null}, ${input.enabled ?? true}, ${scopeType}, ${departmentId}, ${employeeEmail}, ${wsId()})
+    VALUES (${domain}, ${input.reason || null}, ${input.enabled ?? true}, ${scopeType}, ${departmentId}, ${employeeEmail}, ${wsId()})
     RETURNING id, domain, reason, enabled, scope_type, department_id, employee_email, created_at
   `;
   const row = rows?.[0];
@@ -662,6 +666,7 @@ export async function updateBlockedWebsite(
   id: string,
   input: Partial<{ domain: string; reason: string | null; enabled: boolean; scopeType: PolicyScopeType; departmentId: string | null; employeeEmail: string | null }>
 ): Promise<BlockedWebsiteRecord | null> {
+  const domain = input.domain !== undefined ? requireBlockedDomain(input.domain) : null;
   await ensureSecuritySchema();
   const currentRows = await sql`SELECT * FROM blocked_websites WHERE id = ${id} AND workspace_id = ${wsId()} LIMIT 1`;
   const current = currentRows?.[0];
@@ -687,7 +692,7 @@ export async function updateBlockedWebsite(
   const rows = await sql`
     UPDATE blocked_websites
     SET
-      domain = COALESCE(${input.domain ?? null}, domain),
+      domain = COALESCE(${domain}, domain),
       reason = ${input.reason !== undefined ? input.reason : current.reason},
       enabled = COALESCE(${input.enabled ?? null}, enabled),
       scope_type = ${scopeType},

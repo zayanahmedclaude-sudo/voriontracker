@@ -40,6 +40,7 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
     return ok(site, 201);
   } catch (e: any) {
     console.error('POST /api/blocked/websites error:', e?.message || e);
+    if (e?.code === 'invalid_domain') return err(e.message, 400);
     if (e?.code === '23505') return err('This website is already blocked for the selected scope', 409);
     return err(e?.message || 'Internal server error', 500);
   }
@@ -65,6 +66,7 @@ export const PUT = tenantRoute(async function PUT(req: NextRequest) {
     return ok(site);
   } catch (e: any) {
     console.error('PUT /api/blocked/websites error:', e?.message || e);
+    if (e?.code === 'invalid_domain') return err(e.message, 400);
     if (e?.code === '23505') return err('This website is already blocked for the selected scope', 409);
     return err(e?.message || 'Internal server error', 500);
   }
