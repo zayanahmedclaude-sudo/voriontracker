@@ -2,22 +2,28 @@
 
 // Messages (prototype pMeInbox): messages addressed to me, with replies.
 
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { apiFetch } from '@/lib/api-client';
 import { useAccess } from '@/lib/useAccess';
 import { useTimeDisplay } from '@/lib/useTimeDisplay';
-import { PageHead, initials, useUI } from '@/components/ui';
+import { PageHead, Seg, initials, useUI } from '@/components/ui';
+import { useAuthStore } from '@/store/auth';
+import { isPortalOnlyRole, normalizeRole } from '@/lib/roles';
 import { usePortal } from '@/components/portal';
 
-type Msg = { id: string; type: string; title: string; body: string; from: string | null; canReply: boolean; read: boolean; at: string };
+type Msg = { id: string; type: string; title: string; body: string; from: string | null; canReply: boolean; read: boolean; at: string; inReplyTo?: string | null };
 
 export default function InboxPage() {
   const { data, error, loading, reload, token } = usePortal<Msg[]>('/api/me/messages');
   const { refresh } = useAccess();
   const { modal, toast } = useUI();
   const td = useTimeDisplay();
-  const list = data || [];
-  const unread = list.filter((m) => !m.read).length;
+  const { user } = useAuthStore();
+  const staffView = !isPortalOnlyRole(normalizeRole(user?.role));
+  const [show, setShow] = useState<'All' | 'Replies'>('All');
+  const all = data || [];
+  const list = show === 'Replies' ? all.filter((m) => m.type === 'message_reply') : all;
+  const unread = all.filter((m) => !m.read).length;
 
   // Opening the inbox marks everything read (as in the prototype).
   useEffect(() => {
@@ -43,7 +49,8 @@ export default function InboxPage() {
   if (loading && !data) return <div className="empty">Loading messages…</div>;
   return (
     <>
-      <PageHead sub={`${list.length} message${list.length === 1 ? '' : 's'}`} title="Messages" />
+      <PageHead sub={`${all.length} message${all.length === 1 ? '' : 's'}`} title="Messages"
+        right={<Seg label="Show" options={['All', 'Replies'] as const} value={show} onChange={setShow} />} />
       {error ? <div className="empty card">{error}</div> : (
         <section className="card">
           <div className="list">
@@ -59,12 +66,21 @@ export default function InboxPage() {
                       {!m.read && <span className="pill l" style={{ marginLeft: 8 }}>New</span>}
                     </div>
                     {m.title && m.body && !m.title.startsWith('Message from') && <div style={{ fontWeight: 500 }}>{m.title}</div>}
-                    <div style={{ color: '#D5DAE3' }}>{m.body || m.title}</div>
+                    {m.inReplyTo && (
+                      <div className="note" style={{ borderLeft: '2px solid var(--line2)', paddingLeft: 8, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 560 }} title={m.inReplyTo}>
+                        Replying to: {m.inReplyTo}
+                      </div>
+                    )}
+                    <div style={{ color: 'var(--ink2, #D5DAE3)', whiteSpace: 'pre-line' }}>{m.body || m.title}</div>
                   </div>
                   {m.canReply && <button type="button" className="btn sm" onClick={() => reply(m)}>Reply</button>}
                 </div>
               );
-            }) : <div className="empty">No messages yet. Messages from your admins show up here and on your computer.</div>}
+            }) : <div className="empty">{show === 'Replies'
+              ? 'No replies yet. When someone answers a message you sent, it shows up here.'
+              : staffView
+                ? 'No messages yet. Replies from your team to messages you send (from Live, Review queue or People) show up here.'
+                : 'No messages yet. Messages from your admins show up here and on your computer.'}</div>}
           </div>
         </section>
       )}

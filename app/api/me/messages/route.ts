@@ -17,9 +17,13 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
   if ('status' in user) return user;
   try {
     const unreadOnly = req.nextUrl.searchParams.get('unread') === '1';
+    // Replies carry the message they answer (metadata.reply_to), shown as context.
     const rows = await queryRows(
-      `SELECT id, alert_type, title, description, metadata, COALESCE(is_read, false) AS is_read, created_at FROM alerts
-       WHERE employee_id = $1 AND workspace_id = $2 ${unreadOnly ? 'AND NOT COALESCE(is_read, false)' : ''} ORDER BY created_at DESC LIMIT 100`,
+      `SELECT a.id, a.alert_type, a.title, a.description, a.metadata, COALESCE(a.is_read, false) AS is_read, a.created_at,
+              o.description AS reply_to_body, o.title AS reply_to_title
+       FROM alerts a
+       LEFT JOIN alerts o ON o.id::text = a.metadata->>'reply_to' AND o.workspace_id = a.workspace_id
+       WHERE a.employee_id = $1 AND a.workspace_id = $2 ${unreadOnly ? 'AND NOT COALESCE(a.is_read, false)' : ''} ORDER BY a.created_at DESC LIMIT 100`,
       [user.sub, wsId()],
     );
     return ok(rows.map((r: any) => ({
@@ -31,6 +35,7 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
       canReply: !!r.metadata?.from_id && r.metadata.from_id !== user.sub,
       read: !!r.is_read,
       at: r.created_at,
+      inReplyTo: r.reply_to_body || r.reply_to_title || null,
     })));
   } catch (e: any) {
     console.error('GET /api/me/messages error:', e?.message || e);
