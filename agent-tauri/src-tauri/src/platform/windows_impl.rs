@@ -363,6 +363,40 @@ pub fn set_pac_url(url: Option<&str>) -> std::io::Result<()> {
     Ok(())
 }
 
+/// True when the Windows taskbar uses the light theme (Settings >
+/// Personalization > Colors > "Choose your default Windows mode").
+pub fn taskbar_is_light() -> bool {
+    use winreg::enums::HKEY_CURRENT_USER;
+    use winreg::RegKey;
+    RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize").ok()
+        .and_then(|k| k.get_value::<u32, _>("SystemUsesLightTheme").ok())
+        .map(|v| v == 1)
+        .unwrap_or(false)
+}
+
+/// True when apps use the light theme (what the window's CSS
+/// prefers-color-scheme follows).
+pub fn apps_use_light_theme() -> bool {
+    use winreg::enums::HKEY_CURRENT_USER;
+    use winreg::RegKey;
+    RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize").ok()
+        .and_then(|k| k.get_value::<u32, _>("AppsUseLightTheme").ok())
+        .map(|v| v == 1)
+        .unwrap_or(false)
+}
+
+/// The current per-user AutoConfigURL, if any.
+pub fn get_pac_url() -> Option<String> {
+    use winreg::enums::HKEY_CURRENT_USER;
+    use winreg::RegKey;
+    RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Internet Settings").ok()?
+        .get_value::<String, _>("AutoConfigURL").ok()
+        .filter(|u| !u.trim().is_empty())
+}
+
 // ── Misc ──────────────────────────────────────────────────────────────────
 pub fn hostname() -> String {
     std::env::var("COMPUTERNAME").unwrap_or_else(|_| "unknown".into())

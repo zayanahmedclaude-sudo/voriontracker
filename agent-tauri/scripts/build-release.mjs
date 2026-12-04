@@ -49,6 +49,11 @@ const embed = {
 };
 for (const [k, v] of Object.entries(embed)) if (!v) delete embed[k];
 console.log('[build] embedded config:', Object.keys(embed));
+// VORION_LOCAL_TEST points the packaged agent at localhost before the
+// release-build URL checks run; it must never reach the fleet.
+if (!fast && String(embed.VORION_EMBED_VORION_LOCAL_TEST || '').toLowerCase() === 'true') {
+  throw new Error('[build] VORION_LOCAL_TEST=true is set in an .env file. Remove it, or use --fast for a local test installer.');
+}
 
 // Updater signing key (minisign). Generated once with: npx tauri signer generate -w ../VorionSign/updater.key
 const keyPath = process.env.TAURI_SIGNING_PRIVATE_KEY_PATH || path.join(repo, 'VorionSign', 'updater.key');

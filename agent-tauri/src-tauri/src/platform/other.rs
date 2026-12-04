@@ -17,6 +17,9 @@ pub fn protect_from_termination() {}
 pub fn beep() {}
 pub fn warning_box(title: &str, text: &str) { tracing::warn!("{title}: {text}"); }
 pub fn set_pac_url(_url: Option<&str>) -> std::io::Result<()> { Ok(()) }
+pub fn get_pac_url() -> Option<String> { None }
+pub fn taskbar_is_light() -> bool { false }
+pub fn apps_use_light_theme() -> bool { false }
 pub fn hostname() -> String { std::env::var("HOSTNAME").unwrap_or_else(|_| "unknown".into()) }
 pub fn os_release() -> String { String::new() }
 pub async fn device_location() -> Option<Location> { None }

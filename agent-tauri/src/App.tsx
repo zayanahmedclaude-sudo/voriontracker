@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { agent, canReply, on, type AgentStatus, type AlertRecord, type PortalPage, type StatusPayload, type UpdaterStatus } from './agent';
 import * as I from './icons';
-import { LogoTile } from './Mark';
+import { Logo, LogoTile, Mark, type MarkState } from './Mark';
 
 type Toast = { kind: 'success' | 'error'; message: string } | null;
 type Tab = 'home' | 'messages' | 'privacy' | 'settings';
@@ -10,8 +10,8 @@ type Tab = 'home' | 'messages' | 'privacy' | 'settings';
 const TARGET_MS = 9 * 3600 * 1000;
 
 const PILL: Record<AgentStatus, { label: string; hint: string }> = {
-  active: { label: 'Tracking', hint: 'Your time is being recorded.' },
-  break: { label: 'On break · paused', hint: 'Tracking paused. Break time is recorded separately.' },
+  active: { label: 'Recording', hint: 'Your time is being recorded.' },
+  break: { label: 'On break', hint: 'Recording paused. Break time is kept separately.' },
   idle: { label: 'Idle', hint: 'No keyboard or mouse activity.' },
   offline: { label: 'Not checked in', hint: 'Check in to start your workday.' },
 };
@@ -47,10 +47,19 @@ function relativeTime(iso: string) {
   return new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
-function initials(name: string) {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  return ((parts[0]?.[0] ?? '') + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase() || 'S';
+/** The hourglass's lower glass: Daylight while recording, amber on break or paused, grey otherwise. */
+function markStateOf(checkedIn: boolean, status: AgentStatus, paused: boolean): MarkState {
+  if (!checkedIn || status === 'offline') return 'offline';
+  if (status === 'break' || paused) return 'break';
+  return 'recording';
 }
+
+const MARK_LABEL: Record<MarkState, string> = {
+  brand: 'HourKeepr',
+  recording: 'HourKeepr: recording',
+  break: 'HourKeepr: on break',
+  offline: 'HourKeepr: not recording',
+};
 
 function hostOf(url: string) {
   try { return new URL(url).host; } catch { return url; }
@@ -121,7 +130,7 @@ export default function App() {
     if (d.companyName !== undefined || d.maintenance !== undefined || d.workspaceMismatch !== undefined || d.workspaceSuspended !== undefined) {
       setCompany((p) => ({
         name: d.companyName !== undefined ? d.companyName || '' : p.name,
-        maintenance: d.maintenance !== undefined ? (d.maintenance.on ? d.maintenance.message || 'Shiftora is being updated.' : '') : p.maintenance,
+        maintenance: d.maintenance !== undefined ? (d.maintenance.on ? d.maintenance.message || 'HourKeepr is being updated.' : '') : p.maintenance,
         mismatch: d.workspaceMismatch !== undefined ? d.workspaceMismatch || '' : p.mismatch,
         suspended: d.workspaceSuspended !== undefined ? d.workspaceSuspended || '' : p.suspended,
       }));
@@ -260,6 +269,7 @@ export default function App() {
   // The company name once the server has told us; until then the server host.
   const workspace = company.name || hostOf(info.serverUrl);
   const version = info.appVersion || updater.currentVersion;
+  const markState = markStateOf(checkedIn, status, capture.paused);
 
   return (
     <div className="app agentwin">
@@ -275,7 +285,7 @@ export default function App() {
       ) : (
         <>
           <header className="acct">
-            <span className="av" aria-hidden="true">{initials(userName)}</span>
+            <LogoTile state={markState} label={MARK_LABEL[markState]} />
             <div className="acct-text">
               <div className="acct-name">{userName || 'Signed in'}</div>
               <div className="note">{workspace || userEmail}</div>
@@ -298,7 +308,7 @@ export default function App() {
           {company.mismatch && <div className="banner offline" role="alert">● {company.mismatch}</div>}
           {company.suspended && <div className="banner offline" role="alert">● {company.suspended}</div>}
           {company.maintenance && (
-            <div className="banner paused" role="status">● {company.maintenance} Shiftora keeps recording on this computer and syncs afterwards.</div>
+            <div className="banner paused" role="status">● {company.maintenance} HourKeepr keeps recording on this computer and syncs afterwards.</div>
           )}
           {updater.downloaded && (
             <div className="banner update" role="status">
@@ -310,12 +320,12 @@ export default function App() {
 
           <main className="content">
             {tab === 'home' && (
-              <Home status={status} checkedIn={checkedIn} startedAt={startedAt} breaks={breaks} now={now} pending={pending}
+              <Home status={status} checkedIn={checkedIn} startedAt={startedAt} breaks={breaks} now={now} pending={pending} markState={markState}
                 activeApp={activeApp} activityPct={activityPct} capture={capture}
                 onView={() => void openPortal('me/shots')}
                 onCheckIn={() => runAction('in', agent.startWork, 'You are checked in.', 'active')}
                 onBreak={() => runAction('break', agent.startBreak, 'Your break has started.', 'break')}
-                onEndBreak={() => runAction('endbreak', agent.endBreak, 'Welcome back. Tracking resumed.', 'active')}
+                onEndBreak={() => runAction('endbreak', agent.endBreak, 'Welcome back. Recording resumed.', 'active')}
                 onCheckOut={() => runAction('out', agent.checkout, 'You are checked out. Have a great day!', 'offline')} />
             )}
             {tab === 'messages' && (
@@ -383,7 +393,7 @@ export default function App() {
         <div className="scrim" onClick={() => setNoticeOpen(false)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <div className="modal-icon blue"><I.Shield size={20} /></div>
-            <h2>What Shiftora tracks</h2>
+            <h2>What HourKeepr records</h2>
             <p>{noticeText}</p>
             <button className="btn btn-primary" onClick={() => setNoticeOpen(false)}>Got it</button>
           </div>
@@ -409,6 +419,7 @@ export default function App() {
 
 function Home(props: {
   status: AgentStatus; checkedIn: boolean; startedAt: number | null; now: number; pending: string | null;
+  markState: MarkState;
   breaks: { ms: number; openSince: number | null };
   activeApp: string; activityPct: number | null;
   capture: { intervalSec: number; lastAt: number | null; paused: boolean };
@@ -436,7 +447,7 @@ function Home(props: {
     <>
       <section className={`card hero ${onBreak ? 'on-break' : ''}`}>
         <div className="hero-top">
-          <span className={`pill ${shown}`}><span className="dot" />{PILL[shown].label}</span>
+          <span className={`pill ${shown}`}><Mark size={14} state={props.markState} />{PILL[shown].label}</span>
           {checkedIn && startedAt ? <span className="hero-meta">since {clock(startedAt)}</span> : null}
         </div>
         <div>
@@ -505,9 +516,9 @@ function SignIn({ error, onSubmit, onPrivacy }: {
   return (
     <main className="login">
       <div className="login-head">
-        <LogoTile large />
+        <Logo height={30} />
         <div>
-          <h1>Sign in to Shiftora</h1>
+          <h1>Sign in</h1>
           <p>Use your work email. This computer stays signed in to you.</p>
         </div>
       </div>
@@ -537,7 +548,7 @@ function SignIn({ error, onSubmit, onPrivacy }: {
           {busy ? <><span className="spinner" />Signing in…</> : 'Continue'}
         </button>
       </form>
-      <p className="note center">By signing in you agree to your company’s monitoring policy. <button className="link inline" onClick={onPrivacy}>See what’s tracked</button></p>
+      <p className="note center">Everything HourKeepr records about you, you can see. <button className="link inline" onClick={onPrivacy}>See what’s recorded</button></p>
     </main>
   );
 }
@@ -611,7 +622,7 @@ function Privacy({ intervalSec, onNotice, onDetails, onTimesheet }: {
   const tracked = [
     'Which apps you use, and attempts to open blocked apps or websites',
     'Active vs idle time (whether the keyboard or mouse is in use)',
-    intervalSec > 0 ? `A screenshot every ${every(intervalSec)} while tracking is on` : 'Screenshots while tracking is on',
+    intervalSec > 0 ? `A screenshot every ${every(intervalSec)} while you’re checked in` : 'Screenshots while you’re checked in',
     'USB drives and file transfer events',
     'Your screen live, only while an admin views it (you’ll see a banner)',
   ];
@@ -619,9 +630,9 @@ function Privacy({ intervalSec, onNotice, onDetails, onTimesheet }: {
   return (
     <>
       <section className="card privacy">
-        <b className="ok-h">Tracked</b>
+        <b className="ok-h">Recorded</b>
         {tracked.map((t) => <span key={t} className="li"><span className="ok"><I.Check size={14} /></span>{t}</span>)}
-        <b className="no-h">Never tracked</b>
+        <b className="no-h">Never recorded</b>
         {never.map((t) => <span key={t} className="li"><span className="no"><I.X size={14} /></span>{t}</span>)}
       </section>
       <button className="btn" onClick={onDetails}><I.External size={14} />Full privacy details</button>

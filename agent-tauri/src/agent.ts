@@ -44,7 +44,7 @@ export type StatusPayload = {
   appVersion?: string;
   /** The company this computer belongs to (from the server), null until known. */
   companyName?: string | null;
-  /** Shiftora maintenance mode: the app keeps recording and syncs afterwards. */
+  /** HourKeepr maintenance mode: the app keeps recording and syncs afterwards. */
   maintenance?: { on: boolean; message: string };
   /** The signed-in account belongs to another company than this computer. */
   workspaceMismatch?: string | null;

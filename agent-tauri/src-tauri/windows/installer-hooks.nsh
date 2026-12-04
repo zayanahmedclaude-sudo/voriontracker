@@ -6,7 +6,7 @@
 ;   /DEVICETOKEN=<token>   pre-approved device token (or env VORION_DEVICE_TOKEN)
 ;   /SERVERURL=<url>       API server (default https://api.vorionsystems.com)
 ;   /EMPLOYEENAME=<name>   employee name shown to the approving administrator
-;   /ENROLL=<code>         the company's enrollment code from Shiftora > Deploy agent
+;   /ENROLL=<code>         the company's enrollment code from HourKeepr > Deploy agent
 ;                          (or env VORION_ENROLL_CODE). It names the company the
 ;                          computer enrolls into; an admin still approves it.
 ;                          Passed to the enrollment window and the supervisor in
@@ -137,12 +137,18 @@ Var VorionHadService
 
   ; Administrator shortcuts. "Stop" asks for an administrator user name and
   ; password; "Start" re-enables the service after an approved stop.
+  ; The folder keeps its install-time name (startMenuFolder); the shortcuts
+  ; carry the HourKeepr name. Pre-rebrand shortcuts are removed on upgrade.
   CreateDirectory "$SMPROGRAMS\Vorion Tracker"
-  CreateShortCut "$SMPROGRAMS\Vorion Tracker\Stop Vorion Tracker (administrator).lnk" "$INSTDIR\VorionSupervisor.exe" "--stop"
-  CreateShortCut "$SMPROGRAMS\Vorion Tracker\Start Vorion Tracker (administrator).lnk" "$INSTDIR\VorionSupervisor.exe" "--start"
+  Delete "$SMPROGRAMS\Vorion Tracker\Stop Vorion Tracker (administrator).lnk"
+  Delete "$SMPROGRAMS\Vorion Tracker\Start Vorion Tracker (administrator).lnk"
+  CreateShortCut "$SMPROGRAMS\Vorion Tracker\Stop HourKeepr (administrator).lnk" "$INSTDIR\VorionSupervisor.exe" "--stop"
+  CreateShortCut "$SMPROGRAMS\Vorion Tracker\Start HourKeepr (administrator).lnk" "$INSTDIR\VorionSupervisor.exe" "--start"
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
+  Delete "$SMPROGRAMS\Vorion Tracker\Stop HourKeepr (administrator).lnk"
+  Delete "$SMPROGRAMS\Vorion Tracker\Start HourKeepr (administrator).lnk"
   Delete "$SMPROGRAMS\Vorion Tracker\Stop Vorion Tracker (administrator).lnk"
   Delete "$SMPROGRAMS\Vorion Tracker\Start Vorion Tracker (administrator).lnk"
   ${If} $UpdateMode = 1

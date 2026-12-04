@@ -28,7 +28,7 @@ this build has been verified on employee machines.
   membership). Five wrong attempts lock it for 15 minutes. Every attempt is
   reported as a security event (`agent_stop_denied` / `agent_stopped_by_admin`).
   After an approved stop the service stays disabled (also across reboots) until
-  an administrator runs **Start Vorion Tracker (administrator)**.
+  an administrator runs **Start HourKeepr (administrator)**.
 - **Live view only on request.** Nothing is captured or sent until the dashboard
   creates a live-view request. The web API now pushes `live-view-request` /
   `live-view-stop` over the socket server, so the stream starts in about a second

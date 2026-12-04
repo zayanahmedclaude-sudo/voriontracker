@@ -285,7 +285,7 @@ pub fn apply_policy(agent: &Arc<Agent>, v: Option<&Value>) {
     }
     if enabled && !agent.integrity.started.swap(true, Ordering::AcqRel) {
         let weak = Arc::downgrade(agent);
-        if let Err(e) = std::thread::Builder::new().name("shiftora-integrity".into()).spawn(move || run_poller(weak)) {
+        if let Err(e) = std::thread::Builder::new().name("hourkeepr-integrity".into()).spawn(move || run_poller(weak)) {
             agent.integrity.started.store(false, Ordering::Release);
             tracing::warn!("[INTEGRITY] could not start the input poller: {e}");
         }

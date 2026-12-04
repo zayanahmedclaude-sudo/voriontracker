@@ -105,7 +105,7 @@ impl Agent {
         let http = reqwest::Client::builder().timeout(Duration::from_secs(15)).user_agent(&ua).build().expect("http client");
         let upload_http = reqwest::Client::builder().timeout(Duration::from_secs(60)).user_agent(&ua).build().expect("upload client");
         let server_url = config::resolve_server_url();
-        tracing::info!("Shiftora agent using SERVER_URL={server_url}");
+        tracing::info!("HourKeepr agent using SERVER_URL={server_url}");
 
         Arc::new(Agent {
             app,
@@ -208,7 +208,7 @@ impl Agent {
             }
         }
         if status == 403 && server_code == "workspace_suspended" {
-            let message = server_error.clone().unwrap_or_else(|| "Your company’s Shiftora workspace is suspended.".into());
+            let message = server_error.clone().unwrap_or_else(|| "Your company’s HourKeepr workspace is suspended.".into());
             let changed = { let mut s = self.st.lock(); let changed = s.workspace_suspended != message; s.workspace_suspended = message; changed };
             if changed {
                 tracing::warn!("[DEVICE] company workspace suspended: capture and uploads paused ({path})");
@@ -249,9 +249,9 @@ impl Agent {
             s.last_update_required_notice = Some(Instant::now());
         }
         let message = if min.is_empty() {
-            "Please update Shiftora. This installed agent is no longer current.".to_string()
+            "Please update HourKeepr. This installed agent is no longer current.".to_string()
         } else {
-            format!("Please update Shiftora. Minimum supported agent version is {min}.")
+            format!("Please update HourKeepr. Minimum supported agent version is {min}.")
         };
         tracing::warn!("[UPDATER] Agent update recommended by server (current {}, minimum {min}, path {path})", config::app_version());
         let mut status = self.updater_status();
@@ -301,7 +301,7 @@ impl Agent {
         self.emit("status-changed", json!({ "status": "offline", "loggedOut": true, "error": SESSION_EXPIRED_MESSAGE }));
         self.emit("tracking-status", json!({ "tracking": monitoring, "monitoringActive": monitoring, "workSessionActive": false, "sessionId": "" }));
         crate::tray::refresh(self);
-        crate::notify::toast(self, "Shiftora", SESSION_EXPIRED_MESSAGE);
+        crate::notify::toast(self, "HourKeepr", SESSION_EXPIRED_MESSAGE);
         let no_device = self.st.lock().device_token.is_empty();
         if no_device && monitoring {
             let a = self.clone();
@@ -390,7 +390,7 @@ impl Agent {
                     // The device check answers even for a suspended company, so it is also how a resume is noticed.
                     match v.pointer("/workspace/status").and_then(Value::as_str) {
                         Some("suspended") | Some("closed") => {
-                            if s.workspace_suspended.is_empty() { s.workspace_suspended = "Your company’s Shiftora workspace is suspended. Tracking is paused.".into(); }
+                            if s.workspace_suspended.is_empty() { s.workspace_suspended = "Your company’s HourKeepr workspace is suspended. Tracking is paused.".into(); }
                         }
                         Some(_) => s.workspace_suspended.clear(),
                         None => {}
@@ -763,6 +763,9 @@ impl Agent {
         let mail = user.get("email").and_then(Value::as_str).unwrap_or(email).to_string();
         self.persist_identity(Some(token), Some(&name), Some(&employee_id), Some(&mail));
         self.realtime.connect(self);
+        // Blocks apply at sign-in, checked in or not. start_monitoring below
+        // returns early when device capture is already running.
+        { let a = self.clone(); tokio::spawn(async move { crate::policy::sync_policies(&a).await }); }
         crate::alerts::start_sync(self);
         self.sync_pending_disclosure_ack().await;
         let _ = self.post("/api/heartbeat", self.heartbeat_body(Some("offline"), false)).await;
@@ -800,6 +803,10 @@ impl Agent {
         }
         self.clear_identity();
         self.realtime.disconnect();
+        // The website block is deliberately left in place: /api/agent/policy-bundle
+        // needs the employee bearer token (the device token is not accepted
+        // there), so the last applied list stays active and saved until the
+        // next sign-in syncs it.
         // Employee logout only ends attendance authentication; device capture
         // continues for the enrolled machine.
         let enrolled = { let s = self.st.lock(); !s.device_token.is_empty() && !s.device_registration_id.is_empty() } || self.refresh_device_enrollment().await;
@@ -854,7 +861,8 @@ impl Agent {
         }
         self.st.lock().work_session_active = false;
         self.telemetry.stop_watchers();
-        self.realtime.disconnect();
+        // The realtime socket stays up: it carries policy pushes, which apply
+        // whether or not monitoring runs. Logout and auth loss disconnect it.
         let a = self.clone();
         tokio::spawn(async move { crate::screenshots::flush_queue(&a).await });
         self.stop_live_view(false, None).await;
@@ -953,7 +961,7 @@ impl Agent {
             let on = m.get("on").and_then(Value::as_bool).unwrap_or(false);
             let message = if on { m.get("message").and_then(Value::as_str).unwrap_or("").to_string() } else { String::new() };
             if s.maintenance_on != on || s.maintenance_message != message {
-                if on { tracing::info!("[MAINTENANCE] Shiftora maintenance mode is on; capture and queueing continue"); }
+                if on { tracing::info!("[MAINTENANCE] HourKeepr maintenance mode is on; capture and queueing continue"); }
                 s.maintenance_on = on;
                 s.maintenance_message = message;
                 changed = true;
