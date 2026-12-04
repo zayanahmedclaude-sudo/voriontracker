@@ -3,6 +3,7 @@ import { currentWorkspaceId } from '@/lib/tenant-context';
 import { getExistingColumns, queryRows, withTransaction } from '@/lib/db';
 import { loadHeldIds, loadRetention } from '@/lib/compliance';
 import { deleteR2Objects, getR2KeyFromUrl } from '@/lib/r2';
+import { recordExpiredScreenshots } from '@/lib/usage-meter';
 
 // Default, and the value before migrations/20261212_insights.sql: after it the
 // workspace's insights_settings.retention_screenshots_days is used, and people
@@ -267,10 +268,11 @@ export async function runScreenshotRetention(options: RetentionOptions = {}): Pr
       // Lock a batch, delete its stored files (regular and thumbnail keys only,
       // never evidence/), then clear the links. A storage error rolls the batch
       // back, so no link is cleared while its file still exists.
+      const expiredRows: Array<{ capturedAt: string | Date; hadThumbnail: boolean }> = [];
       const updated = await withTransaction(async (client) => {
         // tenant-sql: scoped (the WHERE built above filters s.workspace_id = $4)
         const candidates = await client.query(
-          `SELECT s.id, ${refColumns.map((c) => `s.${c}`).join(', ')}
+          `SELECT s.id, s.captured_at, ${refColumns.map((c) => `s.${c}`).join(', ')}
            FROM screenshots s
            WHERE ${where}
            ORDER BY s.captured_at ASC, s.id ASC
@@ -293,8 +295,15 @@ export async function runScreenshotRetention(options: RetentionOptions = {}): Pr
           `UPDATE screenshots SET ${assignments} WHERE id = ANY($1::uuid[]) AND workspace_id = $2 RETURNING id`,
           [candidates.rows.map((r: any) => r.id), workspaceId],
         );
+        const expiredIds = new Set(result.rows.map((r: any) => String(r.id)));
+        for (const row of candidates.rows) {
+          if (!expiredIds.has(String(row.id))) continue;
+          expiredRows.push({ capturedAt: row.captured_at, hadThumbnail: columns.thumbnailUrlColumns.some((c) => Boolean(row[c])) });
+        }
         return result.rowCount || 0;
       });
+      // Usage metering (platform console): stored R2 objects drop by what this batch cleared.
+      await recordExpiredScreenshots(workspaceId, expiredRows);
 
       lastBatchFull = updated >= batchSize;
       if (!updated) break;

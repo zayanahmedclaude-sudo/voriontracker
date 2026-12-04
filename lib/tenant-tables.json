@@ -76,7 +76,8 @@
     "webhooks",
     "website_activity",
     "workspace_settings",
-    "workspace_time_zone_history"
+    "workspace_time_zone_history",
+    "workspace_usage_daily"
   ],
   "global": [
     "announcements",

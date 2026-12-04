@@ -41,6 +41,11 @@ pub struct R2Upload {
     pub content_type: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub checksum: Option<String>,
+    /// Bytes uploaded to R2, reported on commit for per-workspace usage metering.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thumbnail_bytes: Option<u64>,
 }
 
 #[derive(Debug, Clone)]
@@ -399,12 +404,12 @@ async fn upload_one(agent: &Arc<Agent>, mut shot: PendingShot) -> Option<Pending
             Err(e) => { tracing::error!("[SCREENSHOTS] R2 upload failed: {e}"); diagnose(agent, &main_path, &shot).await; return Some(shot); }
         }
         let checksum = hex::encode(Sha256::digest(image.as_slice()));
-        let mut upload = R2Upload { path: main_path, url: public_url.clone(), thumbnail_path: None, thumbnail_url: None, download_url: Some(public_url), content_type: Some("image/webp".into()), checksum: Some(checksum) };
+        let mut upload = R2Upload { path: main_path, url: public_url.clone(), thumbnail_path: None, thumbnail_url: None, download_url: Some(public_url), content_type: Some("image/webp".into()), checksum: Some(checksum), bytes: Some(image.len() as u64), thumbnail_bytes: None };
         if let (Some(thumb), Some(tp)) = (shot.thumbnail.clone(), thumb_path) {
             match map.get(&tp) {
                 Some((u, url)) => {
                     let r = agent.upload_http.put(u).timeout(Duration::from_secs(30)).header("Content-Type", "image/webp").body(thumb.as_ref().clone()).send().await;
-                    if matches!(&r, Ok(r) if r.status().is_success()) { upload.thumbnail_path = Some(tp); upload.thumbnail_url = Some(url.clone()); }
+                    if matches!(&r, Ok(r) if r.status().is_success()) { upload.thumbnail_path = Some(tp); upload.thumbnail_url = Some(url.clone()); upload.thumbnail_bytes = Some(thumb.len() as u64); }
                     else { tracing::warn!("[SCREENSHOTS] Thumbnail upload failed; committing full screenshot only"); }
                 }
                 None => tracing::warn!("[SCREENSHOTS] Missing thumbnail upload URL for {tp}"),
@@ -427,7 +432,7 @@ async fn upload_one(agent: &Arc<Agent>, mut shot: PendingShot) -> Option<Pending
         "path": upload.path, "url": upload.url, "thumbnailPath": upload.thumbnail_path, "thumbnailUrl": upload.thumbnail_url,
         "checksum": upload.checksum, "deviceId": agent_id, "localId": shot.local_id, "attempt": shot.attempts + 1,
         "activeApp": shot.active_app, "activityPct": shot.activity_pct, "capturedAt": shot.captured_at, "ageMs": age,
-        "sessionId": shot.session_id,
+        "sessionId": shot.session_id, "bytes": upload.bytes, "thumbnailBytes": upload.thumbnail_bytes,
     }]});
     match agent.post("/api/agent/screenshots/commit", body).await {
         Ok(_) => {

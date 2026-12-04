@@ -4,6 +4,8 @@
 
 export async function register() {
   if (process.env.NEXT_RUNTIME !== 'nodejs') return;
+  // Per-workspace usage metering for the platform console (lib/usage-meter.ts).
+  if (process.env.DATABASE_URL) (await import('./lib/usage-meter')).startUsageMeter();
   const { recordError, formatLogArgs } = await import('./lib/runtime-metrics');
   const marker = Symbol.for('vorion.consoleErrorWrapped');
   const consoleAny = console as any;

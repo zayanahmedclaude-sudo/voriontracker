@@ -18,6 +18,7 @@ const PNAV: Array<{ label: string; items: NavItem[] }> = [
     { href: '/platform/overview', label: 'Overview', icon: 'grid', need: 'view_tenants' },
     { href: '/platform/tenants', label: 'Tenants', icon: 'globe', need: 'view_tenants' },
     { href: '/platform/billing', label: 'Plans & billing', icon: 'card', need: 'view_tenants' },
+    { href: '/platform/usage', label: 'Usage & cost', icon: 'chart', need: 'view_tenants' },
   ] },
   { label: 'Customers', items: [
     { href: '/platform/support', label: 'Support access', icon: 'lock', need: 'support_sessions' },
