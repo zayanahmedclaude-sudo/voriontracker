@@ -1,13 +1,14 @@
 'use client';
 
 // Tenants (prototype pTenants), with "Create tenant" (Billing permission):
-// the owner gets an invitation email to set a password.
+// the owner gets an invitation email to set a password. Each row has a menu
+// with Suspend / Resume (Billing permission); Suspend asks for the company's name.
 
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Bar, Card, Chips, Empty, Icon, PageHead, Pill, Who, downloadText, toCsv, useUI } from '@/components/ui';
 import { useRouter } from 'next/navigation';
-import { TenantStatus, overSeats, regionLabel, type Tenant } from '@/components/platform/tenant-ui';
+import { RowMenu, TenantStatus, overSeats, regionLabel, useTenantActions, type Tenant } from '@/components/platform/tenant-ui';
 import { pfetch } from '@/lib/platform/client';
 
 type Filter = 'All' | 'Active' | 'Trial' | 'Suspended' | 'Attention';
@@ -19,12 +20,14 @@ export default function TenantsPage() {
   const [q, setQ] = useState('');
   const [plans, setPlans] = useState<string[]>([]);
   const [canCreate, setCanCreate] = useState(false);
+  const [canBilling, setCanBilling] = useState(false);
   const { modal, toast } = useUI();
   const router = useRouter();
 
-  const load = () => pfetch<{ tenants: Tenant[]; plans: string[]; canCreate: boolean }>('/api/platform/tenants')
-    .then((d) => { setTenants(d.tenants); setPlans(d.plans || []); setCanCreate(!!d.canCreate); }).catch((e) => setError(e.message));
+  const load = () => pfetch<{ tenants: Tenant[]; plans: string[]; canCreate: boolean; can?: { billing: boolean } }>('/api/platform/tenants')
+    .then((d) => { setTenants(d.tenants); setPlans(d.plans || []); setCanCreate(!!d.canCreate); setCanBilling(!!d.can?.billing); }).catch((e) => setError(e.message));
   useEffect(() => { void load(); }, []);
+  const actions = useTenantActions(() => { void load(); });
 
   const create = () => modal({
     title: 'Create tenant',
@@ -95,7 +98,7 @@ export default function TenantsPage() {
         {list.length === 0 ? <Empty>No tenants match.</Empty> : (
           <div className="scroll">
             <table className="stack">
-              <thead><tr><th>Company</th><th>Plan</th><th>Seats</th><th>Online</th><th>Region</th><th>Status</th></tr></thead>
+              <thead><tr><th>Company</th><th>Plan</th><th>Seats</th><th>Online</th><th>Region</th><th>Status</th><th><span className="sr">Actions</span></th></tr></thead>
               <tbody>
                 {list.map((t) => {
                   const used = t.usage?.seatsUsed;
@@ -105,7 +108,6 @@ export default function TenantsPage() {
                         <Link href={`/platform/tenants/${t.id}`} style={{ color: 'inherit' }}>
                           <Who name={t.name} detail={t.owner_email || 'No owner set'} />
                         </Link>
-                        {t.is_platform_home && <span style={{ marginLeft: 8 }}><Pill tone="l">Your company</Pill></span>}
                       </td>
                       <td>{t.plan ? <Pill tone={t.plan === 'BPO' || t.plan === 'Enterprise' ? 'l' : t.plan === 'Pulse AI' ? 'b' : 'n'}>{t.plan}</Pill> : <span className="note">Not set</span>}</td>
                       <td>
@@ -119,6 +121,14 @@ export default function TenantsPage() {
                       <td className="mono">{t.usage?.agentsOnline ?? '—'}</td>
                       <td className="sub">{regionLabel(t.region)}</td>
                       <td><TenantStatus t={t} /></td>
+                      <td style={{ textAlign: 'right' }}>
+                        <RowMenu label={`Actions for ${t.name}`} items={[
+                          { label: 'Open tenant', onSelect: () => router.push(`/platform/tenants/${t.id}`) },
+                          ...(canBilling ? [t.status === 'suspended'
+                            ? { label: 'Resume tenant', onSelect: () => void actions.resume(t) }
+                            : { label: 'Suspend…', danger: true, onSelect: () => actions.suspend(t) }] : []),
+                        ]} />
+                      </td>
                     </tr>
                   );
                 })}

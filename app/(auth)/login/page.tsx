@@ -121,7 +121,7 @@ function LoginForm() {
     <AuthShell>
       <form onSubmit={handleLogin} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
         <div>
-          <h1 style={{ fontSize: 30, margin: 0 }}>Log in to Shiftora</h1>
+          <h1 style={{ fontSize: 30, margin: 0 }}>Log in to HourKeepr</h1>
           <p className="sub" style={{ margin: '8px 0 0' }}>For admins, managers, QA, clients and employees.</p>
         </div>
         {error && <AuthError>{error}</AuthError>}
@@ -151,7 +151,7 @@ function LoginForm() {
             {sso.required && <span className="note">Your company signs in with single sign-on. Super Admins can still <button type="button" className="btn gh sm" style={{ height: 'auto', padding: 0, color: 'var(--lime)' }} onClick={() => setSso({ ...sso, required: false })}>use a password</button>.</span>}
           </>
         )}
-        <span className="note" style={{ textAlign: 'center' }}>New to Shiftora? <Link href="/signup" style={{ color: 'var(--lime)' }}>Start a free trial</Link></span>
+        <span className="note" style={{ textAlign: 'center' }}>New to HourKeepr? <Link href="/signup" style={{ color: 'var(--lime)' }}>Start a free trial</Link></span>
       </form>
     </AuthShell>
   );

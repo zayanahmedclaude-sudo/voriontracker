@@ -51,7 +51,7 @@ output: 'standalone',
     remotePatterns: process.env.R2_PUBLIC_URL ? [{ protocol: 'https', hostname: new URL(process.env.R2_PUBLIC_URL).hostname }] : [],
   },
   serverExternalPackages: ['bcryptjs'],
-  // Shiftora route names (prototype). Old links keep working; temporary
+  // HourKeepr route names (prototype). Old links keep working; temporary
   // redirects so the old paths can be reused later (e.g. /security for
   // the workspace security settings page).
   async redirects() {

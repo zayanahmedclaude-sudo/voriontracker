@@ -1,6 +1,6 @@
 'use client';
 
-// Platform overview (prototype pPlatform): every company on Shiftora at a
+// Platform overview (prototype pPlatform): every company on HourKeepr at a
 // glance, what needs attention, tenants by plan and recent platform activity.
 // Revenue (MRR) waits for billing (decision D3), so it isn't shown.
 
@@ -31,7 +31,7 @@ export default function PlatformOverview() {
       if (t.status === 'suspended') out.push({ t, why: `Suspended${t.suspended_reason ? `: ${t.suspended_reason}` : ''}`, tone: 'r' });
       else if (overSeats(t)) out.push({ t, why: `Uses ${t.usage?.seatsUsed} of ${t.seat_limit} seats`, tone: 'a' });
       else if (t.status === 'trial' && t.trial_ends_at && daysLeft(t.trial_ends_at) <= 7) out.push({ t, why: `Trial ends in ${daysLeft(t.trial_ends_at)} day${daysLeft(t.trial_ends_at) === 1 ? '' : 's'}`, tone: 'b' });
-      else if (!t.is_platform_home && (t.usage?.devices ?? 0) > 0 && t.usage?.agentsOnline === 0 && t.usage?.lastActivity && Date.now() - new Date(t.usage.lastActivity).getTime() > 3 * 86_400_000) {
+      else if ((t.usage?.devices ?? 0) > 0 && t.usage?.agentsOnline === 0 && t.usage?.lastActivity && Date.now() - new Date(t.usage.lastActivity).getTime() > 3 * 86_400_000) {
         out.push({ t, why: 'No agents online for 3+ days', tone: 'a' });
       }
     }
@@ -48,7 +48,7 @@ export default function PlatformOverview() {
 
   return (
     <>
-      <PageHead sub="Every company on Shiftora, in one place" title="Platform overview"
+      <PageHead sub="Every company on HourKeepr, in one place" title="Platform overview"
         right={<><Link className="btn" href="/platform/announcements">Announce</Link><Link className="btn p" href="/platform/tenants">Tenants</Link></>} />
       <section className="aicard">
         <p className="big" style={{ fontSize: 'clamp(18px,2.2vw,26px)', margin: 0 }}>

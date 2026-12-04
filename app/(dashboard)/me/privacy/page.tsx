@@ -74,7 +74,7 @@ export default function PrivacyPage() {
       <>
         <p className="sub" style={{ margin: 0 }}>
           {kind === 'data_export'
-            ? 'Your admin prepares a copy of everything Shiftora keeps about you and sends it to you. You can still use “Download my data” any time.'
+            ? 'Your admin prepares a copy of everything HourKeepr keeps about you and sends it to you. You can still use “Download my data” any time.'
             : 'If approved, your screenshots, activity timeline, input statistics, AI-tool time, integrity flags and recording records are deleted for good. Your profile, attendance, timesheets and requests are kept as payroll and legal records. Data under a legal hold can’t be deleted until the hold ends.'}
         </p>
         <div className="fld"><label htmlFor="dr-r">Anything to add? (optional)</label>

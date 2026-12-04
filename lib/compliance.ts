@@ -1,4 +1,4 @@
-// Privacy & compliance (Shiftora Phase 6): retention settings, legal holds,
+// Privacy & compliance (HourKeepr Phase 6): retention settings, legal holds,
 // monitoring-notice versions and consent, employee data requests.
 //
 // Pure helpers come first (unit-tested in lib/retention.test.ts); the

@@ -1,8 +1,8 @@
 'use client';
 
-// Settings → Security: Shiftora support access requests for this company.
+// Settings → Security: HourKeepr support access requests for this company.
 // Super admins and admins approve or deny them; approved access can be ended
-// at any time. Nothing from Shiftora opens the workspace without approval,
+// at any time. Nothing from HourKeepr opens the workspace without approval,
 // except break-glass in an emergency (read-only, 1 hour, shown here).
 
 import { useCallback, useEffect, useState } from 'react';
@@ -40,7 +40,7 @@ export function SupportAccessCard() {
     } catch { toast('Network error', 'warn'); }
   };
   const approve = (r: Req) => modal({
-    title: `Let Shiftora support into your workspace?`,
+    title: `Let HourKeepr support into your workspace?`,
     body: <p className="sub" style={{ margin: 0 }}>{r.staff_name} gets {r.scope === 'full' ? 'full access (can change settings)' : 'read-only access'} for {human(r.duration_min)}, starting now. Reason: {r.reason}. You can end it any time here.</p>,
     ok: 'Approve',
     onOk: async () => { await act(r, 'approve'); },
@@ -50,8 +50,8 @@ export function SupportAccessCard() {
   const open = rows.filter((r) => r.state === 'pending' || r.state === 'approved');
   return (
     <section className="card pad" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <div><h2>Shiftora support access</h2><div className="sub">Shiftora staff can open your workspace only after you approve, for the time you approve. Every visit is logged.</div></div>
-      {asSupport && <div className="note">You’re viewing this as Shiftora support, so you can’t approve your own access.</div>}
+      <div><h2>HourKeepr support access</h2><div className="sub">HourKeepr staff can open your workspace only after you approve, for the time you approve. Every visit is logged.</div></div>
+      {asSupport && <div className="note">You’re viewing this as HourKeepr support, so you can’t approve your own access.</div>}
       {rows.length === 0 ? <div className="note">No requests yet.</div> : (
         <div className="list">
           {[...open, ...rows.filter((r) => !open.includes(r)).slice(0, 8)].map((r) => (

@@ -109,7 +109,7 @@ async function maintenanceRefusal(req: NextRequest): Promise<NextResponse | null
   if (!p?.maintenance.on) return null;
   recordResponse(503);
   return NextResponse.json(
-    { error: p.maintenance.message || 'Shiftora is being updated. Changes can’t be saved right now; please try again shortly.', code: 'maintenance' },
+    { error: p.maintenance.message || 'HourKeepr is being updated. Changes can’t be saved right now; please try again shortly.', code: 'maintenance' },
     { status: 503, headers: { ...noStoreHeaders, 'Retry-After': '120' } },
   );
 }
@@ -128,7 +128,7 @@ function workspaceMismatch(req: NextRequest, user: TokenPayload): NextResponse |
   if (!claimedWorkspaceMismatch(req.headers.get(CLAIMED_WORKSPACE_HEADER), tokenWorkspace(user))) return null;
   recordResponse(409);
   return NextResponse.json(
-    { error: 'This computer is enrolled in another company’s Shiftora. Ask your admin to enroll it for your company.', code: 'workspace_mismatch' },
+    { error: 'This computer is enrolled in another company’s HourKeepr. Ask your admin to enroll it for your company.', code: 'workspace_mismatch' },
     { status: 409, headers: noStoreHeaders },
   );
 }

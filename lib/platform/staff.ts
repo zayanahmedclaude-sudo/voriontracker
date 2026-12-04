@@ -25,7 +25,7 @@ export async function issueInvite(req: NextRequest, staffId: string) {
   let emailed = false;
   if (hasSmtpConfig()) {
     try {
-      await sendInviteEmail({ to: s.email, name: s.full_name, role: `Shiftora platform ${s.role_name}`, actionUrl: inviteUrl });
+      await sendInviteEmail({ to: s.email, name: s.full_name, role: `HourKeepr platform ${s.role_name}`, actionUrl: inviteUrl });
       emailed = true;
     } catch (e) {
       console.error('[platform] invite email failed:', (e as Error)?.message || e);

@@ -1,4 +1,4 @@
--- Workspace display name kept in one place (Shiftora Phase 7, P3; decision D14).
+-- Workspace display name kept in one place (HourKeepr Phase 7, P3; decision D14).
 -- workspaces.name is the company's name. The company owner still edits it as
 -- "Company name" in Settings → General (workspace_settings.company_name); this
 -- trigger copies that change to workspaces.name, so the tenant app needs no

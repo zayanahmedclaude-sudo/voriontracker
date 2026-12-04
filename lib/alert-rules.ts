@@ -111,7 +111,7 @@ export function announceIncidentIfNew(input: {
       if (Number(row?.n || 0) > 1) return;
       const who = input.employeeName?.trim() || (employeeId ? 'An employee' : 'A device');
       const where = computerName ? ` on ${computerName}` : '';
-      notifyIntegrations('incident.opened', `New incident: ${rule.label} · ${who}${where}. Review it in Shiftora → Incidents.`);
+      notifyIntegrations('incident.opened', `New incident: ${rule.label} · ${who}${where}. Review it in HourKeepr → Incidents.`);
       emitWorkspaceEvent('incident.opened', {
         incidentKey: incidentKey({ eventType: input.eventType, employeeId, computerName, createdAt }),
         eventType: input.eventType,

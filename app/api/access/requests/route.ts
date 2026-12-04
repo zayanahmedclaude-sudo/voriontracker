@@ -66,7 +66,7 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
     const label = moduleDef(module)?.label || module;
     const roleName = access.roleName || roleLabel(access.role);
     if (rows[0]?.created) {
-      notifyIntegrations('access.requested', `${user.name} (${roleName}) asked for access to ${label}${reason ? `: “${reason}”` : ''}. Review it in Shiftora → Roles & access.`);
+      notifyIntegrations('access.requested', `${user.name} (${roleName}) asked for access to ${label}${reason ? `: “${reason}”` : ''}. Review it in HourKeepr → Roles & access.`);
     }
     return ok({ id: rows[0]?.id, alreadyPending: !rows[0]?.created }, rows[0]?.created ? 201 : 200);
   } catch (e) { return fail(e, 'Couldn’t send the request'); }

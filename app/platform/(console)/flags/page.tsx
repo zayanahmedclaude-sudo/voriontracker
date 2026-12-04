@@ -9,7 +9,7 @@ import { pfetch } from '@/lib/platform/client';
 
 type Flag = { key: string; name: string; description: string | null; default_enabled: boolean };
 type Override = { flag_key: string; workspace_id: string; enabled: boolean };
-type Tenant = { id: string; name: string; plan: string | null; is_platform_home: boolean };
+type Tenant = { id: string; name: string; plan: string | null };
 type Data = { flags: Flag[]; overrides: Override[]; tenants: Tenant[] };
 
 export default function FlagsPage() {
@@ -31,13 +31,13 @@ export default function FlagsPage() {
       <>
         <div className="fld"><label htmlFor="ff-n">Feature name</label><input id="ff-n" className="in" name="name" placeholder="e.g. Weekly AI digest" autoFocus /></div>
         <div className="fld"><label htmlFor="ff-d">What it controls (optional)</label><input id="ff-d" className="in" name="description" /></div>
-        <label className="row" style={{ gap: 8, fontSize: 13 }}><input type="checkbox" name="onForHome" defaultChecked /> Turn it on for your own company first</label>
+        <div className="note">It starts with its default for every tenant. Turn it on per tenant in the table.</div>
       </>
     ),
     ok: 'Create flag',
     onOk: async (v) => {
       if (!String(v.name || '').trim()) { toast('Give the flag a name', 'warn'); return false; }
-      try { await pfetch('/api/platform/flags', { method: 'POST', json: { name: v.name, description: v.description, onForHome: !!v.onForHome } }); toast(`Created ${v.name}`); load(); }
+      try { await pfetch('/api/platform/flags', { method: 'POST', json: { name: v.name, description: v.description } }); toast(`Created ${v.name}`); load(); }
       catch (e: any) { toast(e.message, 'warn'); return false; }
     },
   });

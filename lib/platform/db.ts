@@ -2,7 +2,7 @@
 //
 // The console works across every workspace, so it gets its own pool. Today it
 // falls back to DATABASE_URL; once row-level security is on (step 7.2) set
-// PLATFORM_DATABASE_URL to the BYPASSRLS `shiftora_platform` role and keep the
+// PLATFORM_DATABASE_URL to the BYPASSRLS `hourkeepr_platform` role and keep the
 // tenant app on the restricted role. Never import this from tenant code.
 
 import { Pool, type PoolClient } from 'pg';

@@ -9,7 +9,7 @@ import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { Card, Empty, Kpis, Note, PageHead, Switch, useUI } from '@/components/ui';
-import { TenantStatus, regionLabel, type Tenant } from '@/components/platform/tenant-ui';
+import { TenantStatus, regionLabel, useTenantActions, type Tenant } from '@/components/platform/tenant-ui';
 import { fmtWhen, pfetch } from '@/lib/platform/client';
 
 type Detail = Tenant & { activity: Array<{ id: string; at: string; actor_label: string; action: string }> };
@@ -29,6 +29,7 @@ export default function TenantPage() {
     pfetch<Data>(`/api/platform/tenants/${id}`).then(setData).catch((e) => setError(e.message));
   }, [id]);
   useEffect(load, [load]);
+  const actions = useTenantActions(load);
 
   const patch = async (body: Record<string, unknown>, done: string) => {
     try { await pfetch(`/api/platform/tenants/${id}`, { method: 'PATCH', json: body }); toast(done); load(); return true; }
@@ -88,37 +89,6 @@ export default function TenantPage() {
     },
   });
 
-  const suspend = () => modal({
-    title: `Suspend ${t.name}?`,
-    body: (
-      <>
-        <p className="sub" style={{ margin: 0 }}>Nobody in {t.name} can sign in or use Shiftora, and their desktop apps pause capture within about a minute. Their data is kept. Resume the tenant to undo this.</p>
-        <div className="fld"><label htmlFor="ts-r">Reason (shown in the platform audit)</label><input id="ts-r" className="in" name="reason" placeholder="e.g. Unpaid since October" /></div>
-      </>
-    ),
-    ok: 'Suspend', danger: true,
-    onOk: async (v) => {
-      if (!String(v.reason || '').trim()) { toast('Add a reason', 'warn'); return false; }
-      await patch({ action: 'suspend', reason: v.reason }, `${t.name} is suspended`);
-    },
-  });
-
-  const closeTenant = () => modal({
-    title: `Close ${t.name}?`,
-    body: (
-      <>
-        <p className="sub" style={{ margin: 0 }}>Everyone in {t.name} loses access and their desktop apps stop. The tenant leaves the list. Its data is kept for platform engineering, so a mistake can still be undone.</p>
-        <div className="fld"><label htmlFor="tc-c">Type <b>{t.name}</b> to confirm</label><input id="tc-c" className="in" name="confirm" autoComplete="off" /></div>
-      </>
-    ),
-    ok: 'Close tenant', danger: true,
-    onOk: async (v) => {
-      if (String(v.confirm || '').trim() !== t.name) { toast('The name doesn’t match', 'warn'); return false; }
-      try { await pfetch(`/api/platform/tenants/${id}`, { method: 'DELETE', json: { confirm: v.confirm } }); toast(`${t.name} is closed`); setTimeout(() => router.push('/platform/tenants'), 0); }
-      catch (e: any) { toast(e.message, 'warn'); return false; }
-    },
-  });
-
   return (
     <>
       <BackLink />
@@ -130,10 +100,10 @@ export default function TenantPage() {
             <TenantStatus t={t} />
             {data.can.billing && <button type="button" className="btn" onClick={rename}>Rename</button>}
             {data.can.billing && (t.status === 'suspended'
-              ? <button type="button" className="btn p" onClick={() => void patch({ action: 'resume' }, `${t.name} is active again`)}>Resume tenant</button>
-              : !t.is_platform_home && <button type="button" className="btn d" onClick={suspend}>Suspend</button>)}
-            {!t.is_platform_home && <Link className="btn" href={`/platform/support?tenant=${t.id}`}>Support access</Link>}
-            {data.can.billing && !t.is_platform_home && <button type="button" className="btn d" onClick={closeTenant}>Close tenant</button>}
+              ? <button type="button" className="btn p" onClick={() => void actions.resume(t)}>Resume tenant</button>
+              : <button type="button" className="btn d" onClick={() => actions.suspend(t)}>Suspend</button>)}
+            <Link className="btn" href={`/platform/support?tenant=${t.id}`}>Support access</Link>
+            {data.can.billing && <button type="button" className="btn d" onClick={() => actions.close(t, () => router.push('/platform/tenants'))}>Close tenant</button>}
           </>
         )} />
 

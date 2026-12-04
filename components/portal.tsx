@@ -93,5 +93,5 @@ export async function downloadMyData(token: string | null) {
     ...(d.screenshots || []).map((x: any) => ['Screenshot', csvTimestamp(x.captured_at), x.active_app || '', x.activity_pct == null ? '' : `${x.activity_pct}% active`]),
     ...(d.requests || []).map((x: any) => ['Request', csvTimestamp(x.created_at), `${x.kind}${x.work_date ? ' ' + x.work_date : ''}${x.subject ? ' ' + x.subject : ''}`, x.status]),
   ].map((r, i) => (i === 0 || r.length > 4 ? r : [...r, r[1] ? 'UTC' : '']));
-  downloadText('my-shiftora-data.csv', toCsv(rows));
+  downloadText('my-hourkeepr-data.csv', toCsv(rows));
 }

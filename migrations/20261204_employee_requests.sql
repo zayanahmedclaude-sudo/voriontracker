@@ -1,4 +1,4 @@
--- Employee portal requests (Shiftora Phase 3).
+-- Employee portal requests (HourKeepr Phase 3).
 -- One table for everything an employee asks a manager to decide:
 --   timesheet_correction  work_date + requested_start/requested_end (HH:MM, workspace time zone)
 --   screenshot_delete     screenshot_id (+ captured_at kept for the record after the capture is deleted)

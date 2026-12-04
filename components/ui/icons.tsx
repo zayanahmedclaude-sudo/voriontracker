@@ -1,4 +1,4 @@
-// Icon set copied from the Shiftora prototype (design/prototype/app.js).
+// Icon set copied from the HourKeepr prototype (design/prototype/app.js).
 // Static SVG fragments only; never pass user data through these.
 import type { CSSProperties } from 'react';
 
@@ -52,13 +52,15 @@ export function Icon({ name, size = 16, color = 'currentColor', style }: { name:
   );
 }
 
-/** Shiftora mark (prototype `mk`). */
+/** HourKeepr mark: an hourglass that forms an H (brand kit 01 Logos/hourkeepr-mark.svg).
+ *  `dot` colours the lower glass (the status light), e.g. deep daylight on light grounds. */
 export function Mark({ size = 22, color = '#D4F65A', dot }: { size?: number; color?: string; dot?: string }) {
+  const low = dot || color;
   return (
     <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden="true">
-      <path d="M28 9.5A11.5 11.5 0 0 0 28 32.5H36A11.5 11.5 0 0 1 36 55.5H24" fill="none" stroke={color}
-        strokeWidth={9.5} strokeLinecap="round" strokeLinejoin="round" />
-      <circle cx="44" cy="9.5" r="5.8" fill={dot || color} />
+      <path d="M10 10V54M54 10V54" fill="none" stroke={color} strokeWidth={9} strokeLinecap="round" />
+      <path d="M20 14H44L32 30Z" fill={color} stroke={color} strokeWidth={4} strokeLinejoin="round" />
+      <path d="M20 50H44L32 34Z" fill={low} stroke={low} strokeWidth={4} strokeLinejoin="round" />
     </svg>
   );
 }

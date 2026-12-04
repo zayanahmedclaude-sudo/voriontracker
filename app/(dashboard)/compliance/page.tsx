@@ -148,7 +148,7 @@ export default function CompliancePage() {
 
   const remind = () => modal({
     title: 'Remind people who haven’t acknowledged?',
-    body: <p className="sub" style={{ margin: 0 }}>{pendingAck.length} {pendingAck.length === 1 ? 'person gets' : 'people get'} a message in Shiftora asking them to read and acknowledge notice version {data.notice.version} in the desktop app.</p>,
+    body: <p className="sub" style={{ margin: 0 }}>{pendingAck.length} {pendingAck.length === 1 ? 'person gets' : 'people get'} a message in HourKeepr asking them to read and acknowledge notice version {data.notice.version} in the desktop app.</p>,
     ok: 'Send reminders',
     onOk: async () => ((await send('/api/compliance/remind', 'POST', {}, (r) => `Reminder sent to ${r?.sent ?? 0} ${r?.sent === 1 ? 'person' : 'people'}`)) ? undefined : false),
   });
@@ -194,7 +194,7 @@ export default function CompliancePage() {
     setBusy(r.id);
     try {
       const out = await apiFetch<any>('/api/compliance/requests', { token: token || undefined, method: 'POST', expect: 'json', body: JSON.stringify({ id: r.id, action: 'export' }) });
-      downloadText(`shiftora-data-${String(r.name || 'person').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.csv`, personCsv(out.data));
+      downloadText(`hourkeepr-data-${String(r.name || 'person').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.csv`, personCsv(out.data));
       toast(`Export for ${r.name} downloaded${r.status === 'pending' ? ' and the request marked approved' : ''}`);
       await load();
     } catch (e: any) { toast(e?.message || 'Couldn’t prepare the export', 'warn'); }
@@ -503,7 +503,7 @@ export default function CompliancePage() {
             {audit && !audit.length && !auditError && <div className="empty">No exports yet.</div>}
           </div>
         </section>
-        <div className="note">The latest 25 entries. This log can’t be edited or deleted from Shiftora.</div>
+        <div className="note">The latest 25 entries. This log can’t be edited or deleted from HourKeepr.</div>
       </>
     );
 

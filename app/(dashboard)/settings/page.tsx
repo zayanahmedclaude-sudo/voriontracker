@@ -102,7 +102,7 @@ function SettingsPage() {
       <>
         <div className="fld">
           <label htmlFor="in-u">{kind === 'webhook' ? 'Endpoint URL' : 'Incoming webhook URL'}</label>
-          <input id="in-u" className="in mono" name="url" placeholder={kind === 'slack' ? 'https://hooks.slack.com/services/…' : kind === 'teams' ? 'https://…webhook.office.com/…' : 'https://example.com/shiftora-events'} />
+          <input id="in-u" className="in mono" name="url" placeholder={kind === 'slack' ? 'https://hooks.slack.com/services/…' : kind === 'teams' ? 'https://…webhook.office.com/…' : 'https://example.com/hourkeepr-events'} />
         </div>
         {kind === 'slack' && <div className="fld"><label htmlFor="in-c">Channel name (for your reference)</label><input id="in-c" className="in" name="channel" placeholder="#ops-alerts" /></div>}
         {kind === 'webhook' && <div className="fld"><label htmlFor="in-e">Events</label><select id="in-e" className="in" name="events"><option value="all">All events</option><option value="incidents">Incidents only</option></select></div>}

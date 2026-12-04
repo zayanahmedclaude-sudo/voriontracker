@@ -164,7 +164,7 @@ export default function IntegrityPage() {
       <div className="card pad row" style={{ gap: 12 }}>
         <Icon name="shield" size={16} />
         <span style={{ flex: 1, minWidth: 220, fontSize: 13.5 }}>
-          <b style={{ fontWeight: 600 }}>Review, not judgment.</b> Shiftora looks for mouse jigglers, auto-clickers and scripted input.
+          <b style={{ fontWeight: 600 }}>Review, not judgment.</b> HourKeepr looks for mouse jigglers, auto-clickers and scripted input.
           {' '}It ignores calls and meetings when that option is on and never changes hours or scores on its own.
         </span>
       </div>
@@ -246,7 +246,7 @@ function EvidenceView({ ev, time, zone }: { ev: Evidence; time: (at: string) => 
         </div>
       )}
       <div className="note">
-        {ev.windowCount ?? windows.length} five-minute windows over {ev.durationMin ?? 0} minutes. Counts only: Shiftora never records which keys were pressed or what was typed.
+        {ev.windowCount ?? windows.length} five-minute windows over {ev.durationMin ?? 0} minutes. Counts only: HourKeepr never records which keys were pressed or what was typed.
         {ev.omittedWindows ? ` ${ev.omittedWindows} middle windows are left out below.` : ''}
       </div>
       {windows.length > 0 && (

@@ -1,4 +1,4 @@
--- Clients (Shiftora Phase 5): client accounts, their working hours and time
+-- Clients (HourKeepr Phase 5): client accounts, their working hours and time
 -- zone, assigned staff, portal users, per-client billable rate and invoices.
 -- Additive only. Tenant-ready like 20261206_shift_timezones.sql: every new
 -- table has a workspace_id that defaults to the single current workspace and

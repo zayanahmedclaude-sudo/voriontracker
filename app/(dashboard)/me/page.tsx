@@ -128,7 +128,7 @@ export default function MyDayPage() {
           <div className="hd"><h2>Messages{data.unread ? <span className="pill l" style={{ marginLeft: 8 }}>{data.unread} new</span> : null}</h2><Link className="btn sm gh" href="/me/inbox">All <Icon name="arrow" size={13} /></Link></div>
           <div className="list">
             {data.messages.length ? data.messages.map((m) => {
-              const from = m.metadata?.from_name || 'Shiftora';
+              const from = m.metadata?.from_name || 'HourKeepr';
               return (
                 <div className="li" key={m.id} style={{ alignItems: 'flex-start' }}>
                   <span className="av" style={{ width: 28, height: 28, fontSize: 10 }}>{initials(from)}</span>

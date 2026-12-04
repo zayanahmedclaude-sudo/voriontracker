@@ -46,7 +46,7 @@ function InviteForm() {
       ) : (
         <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           <div>
-            <h1 style={{ fontSize: 26, margin: 0 }}>Join the Shiftora platform team</h1>
+            <h1 style={{ fontSize: 26, margin: 0 }}>Join the HourKeepr platform team</h1>
             {who && <p className="sub" style={{ margin: '8px 0 0' }}>{who.name} · {who.email} · {who.role}</p>}
           </div>
           {error && <PlatError>{error}</PlatError>}

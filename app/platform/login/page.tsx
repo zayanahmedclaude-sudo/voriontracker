@@ -1,6 +1,6 @@
 'use client';
 
-// Shiftora staff sign-in (prototype pPlatLogin). Password, then a two-step
+// HourKeepr staff sign-in (prototype pPlatLogin). Password, then a two-step
 // code; on the first sign-in, authenticator setup instead of the code.
 
 import { Suspense, useEffect, useState } from 'react';
@@ -168,8 +168,8 @@ function LoginForm() {
       <form onSubmit={signIn} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
         <div>
           <span className="pill r" style={{ marginBottom: 12 }}><Icon name="lock" size={11} />Restricted</span>
-          <h1 style={{ fontSize: 28, margin: '8px 0 0' }}>Shiftora staff sign-in</h1>
-          <p className="sub" style={{ margin: '8px 0 0' }}>For the Shiftora team only. Customers log in on the <Link href="/login" style={{ color: 'var(--lime)' }}>main login page</Link>.</p>
+          <h1 style={{ fontSize: 28, margin: '8px 0 0' }}>HourKeepr staff sign-in</h1>
+          <p className="sub" style={{ margin: '8px 0 0' }}>For the HourKeepr team only. Customers log in on the <Link href="/login" style={{ color: 'var(--lime)' }}>main login page</Link>.</p>
         </div>
         {error && <PlatError>{error}</PlatError>}
         <div className="fld">

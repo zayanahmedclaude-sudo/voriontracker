@@ -1,6 +1,6 @@
 'use client';
 
-// App frame from the Shiftora prototype (design/prototype/app.js: navHTML,
+// App frame from the HourKeepr prototype (design/prototype/app.js: navHTML,
 // topbar, render). The Pulse AI rail and "Ask Pulse" are added in the AI
 // phase; menu items appear once their page exists. Pages a role can't open
 // (Roles & access) are hidden and show the no-access page if visited.
@@ -385,7 +385,7 @@ function Frame({ nav, role, user, theme, onToggleTheme, onSignOut, children }: {
 
   useEffect(() => {
     const item = nav.flatMap((g) => g.items).find((i) => isActive(path, i.href));
-    document.title = item ? `${item.label} · Shiftora` : 'Shiftora';
+    document.title = item ? `${item.label} · HourKeepr` : 'HourKeepr';
   }, [nav, path]);
 
   const openTimeDisplay = () => modal({
@@ -436,8 +436,8 @@ function Frame({ nav, role, user, theme, onToggleTheme, onSignOut, children }: {
         <div className="brand" style={{ padding: 6 }}>
           <span className="logo"><Mark size={23} /></span>
           <span style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
-            <span className="disp" style={{ fontSize: 15, fontWeight: 600 }}>{access?.settings.companyName || 'Shiftora'}</span>
-            <span className="note">{access?.settings.companyName ? 'Shiftora workspace' : 'Workspace'}</span>
+            <span className="disp" style={{ fontSize: 15, fontWeight: 600 }}>{access?.settings.companyName || 'HourKeepr'}</span>
+            <span className="note">{access?.settings.companyName ? 'HourKeepr workspace' : 'Workspace'}</span>
           </span>
         </div>
 

@@ -1,8 +1,8 @@
--- Agent enrollment codes (Shiftora Phase 7.0/7.4, decision D12).
+-- Agent enrollment codes (HourKeepr Phase 7.0/7.4, decision D12).
 --
 -- Until now anyone could POST a pending device enrollment and wait for an
 -- admin to approve it. A request now carries a per-company enrollment code
--- (`ShiftoraSetup.exe /S /ENROLL=<code>`), which names the workspace; an admin
+-- (`HourKeeprSetup.exe /S /ENROLL=<code>`), which names the workspace; an admin
 -- still approves every device in Devices.
 --
 -- Only the SHA-256 hash of a code and its last four characters are stored.

@@ -42,19 +42,19 @@ if (connectionString) {
 
 // ── Row-level security (Phase 7.2, migrations/20261224_row_level_security.sql) ──
 //
-// With SHIFTORA_RLS=on, every query made for a request or job that is bound to a
+// With HOURKEEPR_RLS=on, every query made for a request or job that is bound to a
 // workspace runs in a transaction that starts with
-//   SET LOCAL ROLE shiftora_app; SELECT set_config('app.workspace_id', <ws>, true)
+//   SET LOCAL ROLE hourkeepr_app; SELECT set_config('app.workspace_id', <ws>, true)
 // so Postgres itself only returns and accepts that workspace's rows. Both
 // settings end at COMMIT/ROLLBACK, so nothing leaks to the next PgBouncer client
 // (never use a session-level SET through :6432). Unbound work (sign-in lookups,
 // the platform console, cross-workspace job loops) runs as the login role, as
-// before. SHIFTORA_RLS unset/off is the instant rollback.
+// before. HOURKEEPR_RLS unset/off is the instant rollback.
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-export const RLS_ROLE = 'shiftora_app';
+export const RLS_ROLE = 'hourkeepr_app';
 
 export function rlsEnabled(): boolean {
-  return /^(1|on|true|yes)$/i.test(String(process.env.SHIFTORA_RLS || '').trim());
+  return /^(1|on|true|yes)$/i.test(String(process.env.HOURKEEPR_RLS || process.env.SHIFTORA_RLS || '').trim());
 }
 
 /** The workspace RLS should enforce for the running code, or null to run as the login role. */

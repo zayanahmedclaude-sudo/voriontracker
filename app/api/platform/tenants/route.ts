@@ -14,9 +14,9 @@ export const dynamic = 'force-dynamic';
 export async function GET(req: NextRequest) {
   const staff = await requireStaff(req, 'view_tenants');
   if (!('id' in staff)) return staff;
-  const rows = await pq<any>(`SELECT ${TENANT_COLUMNS} ${TENANT_FROM} WHERE w.deleted_at IS NULL ORDER BY w.is_platform_home DESC, w.created_at`);
+  const rows = await pq<any>(`SELECT ${TENANT_COLUMNS} ${TENANT_FROM} WHERE w.deleted_at IS NULL ORDER BY w.created_at`);
   const usage = await Promise.all(rows.map((r) => workspaceUsage(r.id)));
-  return pOk({ tenants: rows.map((r, i) => ({ ...r, usage: usage[i] })), plans: PLANS, canCreate: staff.permissions.includes('billing') });
+  return pOk({ tenants: rows.map((r, i) => ({ ...r, usage: usage[i] })), plans: PLANS, canCreate: staff.permissions.includes('billing'), can: { billing: staff.permissions.includes('billing') } });
 }
 
 export async function POST(req: NextRequest) {

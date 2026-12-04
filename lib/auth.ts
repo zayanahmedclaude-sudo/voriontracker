@@ -15,7 +15,7 @@ export interface TokenPayload {
   sub: string; role: Role; teamId: string | null; name: string;
   /** Workspace id. Optional: tokens issued before Phase 7.0 lack it (read them with tokenWorkspace). */
   ws?: string;
-  /** Present on a Shiftora support session (lib/support-access). */
+  /** Present on a HourKeepr support session (lib/support-access). */
   support?: { id: string; staff: string; scope: 'read' | 'full' };
 }
 

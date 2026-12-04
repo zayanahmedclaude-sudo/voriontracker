@@ -1,10 +1,10 @@
 -- Phase 7.2: Postgres row-level security as the backstop for tenant isolation.
 --
 -- How it works
---   * shiftora_app is a NOLOGIN role that can't bypass RLS. The app keeps
+--   * hourkeepr_app is a NOLOGIN role that can't bypass RLS. The app keeps
 --     connecting as its current login; inside each transaction for a signed-in
 --     request (or a per-workspace job) lib/db.ts runs
---         SET LOCAL ROLE shiftora_app;
+--         SET LOCAL ROLE hourkeepr_app;
 --         SELECT set_config('app.workspace_id', '<workspace uuid>', true);
 --     Both last only until COMMIT/ROLLBACK, so nothing leaks through PgBouncer's
 --     transaction pooling.
@@ -19,7 +19,7 @@
 --     run as the owner, exactly as before.
 --
 -- Applying this changes nothing by itself: enforcement starts only when the
--- app runs with SHIFTORA_RLS=on. Turning that variable off is the rollback.
+-- app runs with HOURKEEPR_RLS=on. Turning that variable off is the rollback.
 --
 -- Safe to run more than once. New tables with workspace_id: re-run this file.
 -- REVERT: see the bottom.
@@ -29,16 +29,16 @@ SET LOCAL lock_timeout = '5s';
 
 DO $$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'shiftora_app') THEN
-    CREATE ROLE shiftora_app NOLOGIN NOBYPASSRLS NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'hourkeepr_app') THEN
+    CREATE ROLE hourkeepr_app NOLOGIN NOBYPASSRLS NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT;
   END IF;
 END $$;
 
 -- The login role must be a member to SET ROLE to it (a superuser already can).
 DO $$
 BEGIN
-  IF NOT pg_has_role(current_user, 'shiftora_app', 'MEMBER') THEN
-    EXECUTE format('GRANT shiftora_app TO %I', current_user);
+  IF NOT pg_has_role(current_user, 'hourkeepr_app', 'MEMBER') THEN
+    EXECUTE format('GRANT hourkeepr_app TO %I', current_user);
   END IF;
 END $$;
 
@@ -46,9 +46,9 @@ CREATE OR REPLACE FUNCTION public.app_ws() RETURNS uuid
   LANGUAGE sql STABLE PARALLEL SAFE
   AS $fn$ SELECT NULLIF(current_setting('app.workspace_id', true), '')::uuid $fn$;
 
-GRANT USAGE ON SCHEMA public TO shiftora_app;
-GRANT EXECUTE ON FUNCTION public.app_ws() TO shiftora_app;
-GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO shiftora_app;
+GRANT USAGE ON SCHEMA public TO hourkeepr_app;
+GRANT EXECUTE ON FUNCTION public.app_ws() TO hourkeepr_app;
+GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO hourkeepr_app;
 
 DO $$
 DECLARE
@@ -63,28 +63,28 @@ BEGIN
      WHERE c.table_schema = 'public' AND c.column_name = 'workspace_id'
      ORDER BY 1
   LOOP
-    EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON public.%I TO shiftora_app', t);
+    EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON public.%I TO hourkeepr_app', t);
     EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', t);
     IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND tablename = t AND policyname = 'tenant_isolation') THEN
       EXECUTE format(
-        'CREATE POLICY tenant_isolation ON public.%I AS PERMISSIVE FOR ALL TO shiftora_app USING (workspace_id = public.app_ws()) WITH CHECK (workspace_id = public.app_ws())',
+        'CREATE POLICY tenant_isolation ON public.%I AS PERMISSIVE FOR ALL TO hourkeepr_app USING (workspace_id = public.app_ws()) WITH CHECK (workspace_id = public.app_ws())',
         t);
     END IF;
     -- RESTRICTIVE twin: ANDed with every permissive policy, so an old
     -- "Allow all ... USING (true)" policy (4 tables carry one from the Supabase
-    -- days) can never widen what shiftora_app sees.
+    -- days) can never widen what hourkeepr_app sees.
     IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND tablename = t AND policyname = 'tenant_guard') THEN
       EXECUTE format(
-        'CREATE POLICY tenant_guard ON public.%I AS RESTRICTIVE FOR ALL TO shiftora_app USING (workspace_id = public.app_ws()) WITH CHECK (workspace_id = public.app_ws())',
+        'CREATE POLICY tenant_guard ON public.%I AS RESTRICTIVE FOR ALL TO hourkeepr_app USING (workspace_id = public.app_ws()) WITH CHECK (workspace_id = public.app_ws())',
         t);
     END IF;
   END LOOP;
 
   -- 2. workspaces: only the caller's own row (read, and rename from Settings → General).
-  GRANT SELECT, UPDATE ON public.workspaces TO shiftora_app;
+  GRANT SELECT, UPDATE ON public.workspaces TO hourkeepr_app;
   ALTER TABLE public.workspaces ENABLE ROW LEVEL SECURITY;
   IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND tablename = 'workspaces' AND policyname = 'tenant_own_row') THEN
-    CREATE POLICY tenant_own_row ON public.workspaces FOR ALL TO shiftora_app USING (id = public.app_ws()) WITH CHECK (id = public.app_ws());
+    CREATE POLICY tenant_own_row ON public.workspaces FOR ALL TO hourkeepr_app USING (id = public.app_ws()) WITH CHECK (id = public.app_ws());
   END IF;
 
   -- 3. Shared, non-tenant tables the app reads or writes during a request
@@ -98,7 +98,7 @@ BEGIN
        AND NOT EXISTS (SELECT 1 FROM information_schema.columns c
                         WHERE c.table_schema = 'public' AND c.table_name = tb.table_name AND c.column_name = 'workspace_id')
   LOOP
-    EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON public.%I TO shiftora_app', t);
+    EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON public.%I TO hourkeepr_app', t);
   END LOOP;
 END $$;
 
@@ -108,7 +108,7 @@ DO $$
 DECLARE v text;
 BEGIN
   FOR v IN SELECT table_name::text FROM information_schema.views WHERE table_schema = 'public' LOOP
-    EXECUTE format('GRANT SELECT ON public.%I TO shiftora_app', v);
+    EXECUTE format('GRANT SELECT ON public.%I TO hourkeepr_app', v);
   END LOOP;
 END $$;
 
@@ -120,5 +120,5 @@ COMMIT;
 --       EXECUTE format('DROP POLICY %I ON public.%I', r.policyname, r.tablename);
 --     END LOOP; END $$;
 --   (Leave ROW LEVEL SECURITY enabled: 20 tables had it on before this file, and
---    with no policy for shiftora_app nobody but the owner can read them anyway.)
---   REASSIGN OWNED BY shiftora_app TO CURRENT_USER; DROP OWNED BY shiftora_app; DROP ROLE shiftora_app;
+--    with no policy for hourkeepr_app nobody but the owner can read them anyway.)
+--   REASSIGN OWNED BY hourkeepr_app TO CURRENT_USER; DROP OWNED BY hourkeepr_app; DROP ROLE hourkeepr_app;

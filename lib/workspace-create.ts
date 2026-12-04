@@ -78,7 +78,7 @@ export async function checkOwnerEmail(email: string, settings: PlatformSignupSet
   // One email = one workspace (D2): the email must be unused everywhere.
   // tenant-sql: global (email is unique across every workspace)
   const [taken] = await pq(`SELECT 1 FROM public.profiles WHERE lower(email) = $1 LIMIT 1`, [email]);
-  if (taken) throw new SignupError('That email already has a Shiftora account. Sign in instead.', 409);
+  if (taken) throw new SignupError('That email already has a HourKeepr account. Sign in instead.', 409);
 }
 
 export function cleanWorkspaceInput(raw: any): Omit<NewWorkspaceInput, 'ownerPasswordHash' | 'createdBy'> {
@@ -127,7 +127,7 @@ export async function createWorkspace(input: NewWorkspaceInput) {
   await ptx(async (c) => {
     // tenant-sql: global (a new company: nothing to scope to yet)
     const [taken] = (await c.query(`SELECT 1 FROM public.profiles WHERE lower(email) = $1 LIMIT 1`, [input.ownerEmail])).rows;
-    if (taken) throw new SignupError('That email already has a Shiftora account. Sign in instead.', 409);
+    if (taken) throw new SignupError('That email already has a HourKeepr account. Sign in instead.', 409);
     let slug = base;
     for (let n = 2; (await c.query(`SELECT 1 FROM workspaces WHERE slug = $1`, [slug])).rowCount; n++) slug = `${base}-${n}`;
     await c.query(

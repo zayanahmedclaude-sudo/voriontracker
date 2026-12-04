@@ -1,4 +1,4 @@
-// AI tool usage (Shiftora Phase 6): the maintainable AI tool list, input
+// AI tool usage (HourKeepr Phase 6): the maintainable AI tool list, input
 // validation, and the website blocks a blocked tool adds.
 //
 // Monitoring only: the desktop app matches tools on the device and sends the

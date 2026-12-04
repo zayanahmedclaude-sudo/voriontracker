@@ -56,7 +56,7 @@ function getShiftLabel(shiftType: string, timeZone = getViewerTimeZone()) {
   return getClientShiftLabel(normalized, timeZone);
 }
 
-const DISMISS_KEY = 'shiftora-zone-keep';
+const DISMISS_KEY = 'hourkeepr-zone-keep';
 const DAY_MS = 86_400_000;
 
 /** The zone a person's times follow: confirmed, else detected, else team, else workspace. */

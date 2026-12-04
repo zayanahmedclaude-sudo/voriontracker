@@ -11,7 +11,7 @@ export const dynamic = 'force-dynamic';
 // GET needs View tenants. PATCH, one change per call:
 //   { name }                                   Billing   rename (also Settings → Company name)
 //   { plan, seatLimit, status, trialEndsAt }   Billing   plan, seats, trial/active
-//   { action: 'suspend', reason } / 'resume'   Billing   users and agents of a suspended tenant are refused (lib/workspace-status)
+//   { action: 'suspend', reason, confirm } / 'resume'   Billing (confirm = the company's exact name)   users and agents of a suspended tenant are refused (lib/workspace-status)
 //   { features: {...}, retentionDays }         Feature flags
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -73,7 +73,8 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
   if (body?.action === 'suspend' || body?.action === 'resume') {
     const denied = need('billing'); if (denied) return denied;
     if (body.action === 'suspend') {
-      if (t.is_platform_home) return pErr('You can’t suspend your own company');
+      // Same safety as Close tenant: the request must repeat the company's exact name.
+      if (String(body.confirm || '').trim() !== t.name) return pErr('Type the company’s exact name to confirm');
       const reason = String(body.reason || '').trim().slice(0, 300);
       if (!reason) return pErr('Say why the tenant is suspended');
       if (t.status === 'suspended') return pOk({ ok: true });
@@ -176,7 +177,6 @@ export async function DELETE(req: NextRequest, ctx: { params: Promise<{ id: stri
   if (!UUID.test(id)) return pErr('Tenant not found', 404);
   const t = await load(id);
   if (!t) return pErr('Tenant not found', 404);
-  if (t.is_platform_home) return pErr('You can’t close your own company');
   let body: any = {};
   try { body = await req.json(); } catch { /* no body */ }
   if (String(body?.confirm || '').trim() !== t.name) return pErr('Type the company’s exact name to confirm');

@@ -5,7 +5,7 @@
 // caller wait. deliverDueWebhooks() runs from the minute worker
 // (lib/workforce-jobs.ts) and retries what failed.
 //
-// Each POST is signed:  X-Shiftora-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, `${t}.${rawBody}`)>
+// Each POST is signed:  X-HourKeepr-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, `${t}.${rawBody}`)>
 // Retries after a failure: 1 min, 5 min, 30 min, 2 h, 6 h, 24 h, then the delivery is marked failed.
 // URLs must be https and resolve only to public addresses; this is checked when
 // a webhook is saved and again on every send (the socket connects only to an
@@ -46,7 +46,7 @@ export const WEBHOOK_EVENT_LABELS: Record<WebhookEvent, string> = {
 };
 
 export const WEBHOOKS_MIGRATION_NEEDED = 'Run migrations/20261212_insights.sql on the database first.';
-export const WEBHOOK_USER_AGENT = 'Shiftora-Webhooks/1';
+export const WEBHOOK_USER_AGENT = 'HourKeepr-Webhooks/1';
 export const WEBHOOK_TIMEOUT_MS = 10_000;
 /** Minutes to wait after the 1st, 2nd, … failed attempt. After the last one the delivery fails. */
 export const RETRY_BACKOFF_MIN = [1, 5, 30, 120, 360, 1440] as const;
@@ -195,13 +195,18 @@ async function postSigned(url: string, secret: string, event: string, deliveryId
   let target: URL;
   try { target = new URL(await validateDeliveryUrl(url)); } catch (e) { return done(null, (e as Error).message); }
   const rawBody = JSON.stringify(payload);
+  const signature = signatureHeader(secret, rawBody);
   const headers = {
     'Content-Type': 'application/json',
     'Content-Length': String(Buffer.byteLength(rawBody)),
     'User-Agent': WEBHOOK_USER_AGENT,
+    'X-HourKeepr-Event': event,
+    'X-HourKeepr-Delivery': deliveryId,
+    'X-HourKeepr-Signature': signature,
+    // Legacy names from before the rename, so receivers built against them keep working.
     'X-Shiftora-Event': event,
     'X-Shiftora-Delivery': deliveryId,
-    'X-Shiftora-Signature': signatureHeader(secret, rawBody),
+    'X-Shiftora-Signature': signature,
   };
   return new Promise<SendResult>((resolve) => {
     let settled = false;
@@ -345,7 +350,7 @@ export async function sendTestPing(webhookId: string, workspaceId: string, by: {
             jsonb_build_object('id', did, 'event', 'test.ping', 'createdAt', $3::text, 'workspaceId', workspace_id, 'data', $4::jsonb)
        FROM hook
      RETURNING id::text`,
-    [webhookId, workspaceId, new Date().toISOString(), JSON.stringify({ message: 'Test event from Shiftora', sentBy: by })],
+    [webhookId, workspaceId, new Date().toISOString(), JSON.stringify({ message: 'Test event from HourKeepr', sentBy: by })],
   );
   if (!rows.length) return null;
   const [claimed] = await claim(new Date(Date.now() + 1000), [rows[0].id]);

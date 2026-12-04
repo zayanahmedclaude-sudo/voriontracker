@@ -1,6 +1,6 @@
 'use client';
 
-// Banner for announcements from Shiftora (platform console → Announcements).
+// Banner for announcements from HourKeepr (platform console → Announcements).
 // Drop <AnnouncementBanner /> at the top of the dashboard layout's main area.
 // Each person can dismiss an announcement; that's remembered in this browser.
 
@@ -10,7 +10,7 @@ import { useAuthStore } from '@/store/auth';
 import { Icon } from '@/components/ui';
 
 type A = { id: string; title: string; body: string; tone: 'info' | 'warning' };
-const KEY = 'shiftora-dismissed-announcements';
+const KEY = 'hourkeepr-dismissed-announcements';
 
 function dismissed(): string[] {
   try { return JSON.parse(localStorage.getItem(KEY) || '[]'); } catch { return []; }
@@ -42,7 +42,7 @@ export function AnnouncementBanner() {
       {maintenance && (
         <div className="card row" role="alert" style={{ padding: '10px 14px', flexWrap: 'nowrap', gap: 10, borderColor: '#4A3A1A' }}>
           <Icon name="alert" size={16} color="var(--amber)" />
-          <span style={{ flex: 1, fontSize: 13.5 }}><b style={{ fontWeight: 600 }}>Maintenance</b> <span className="sub">{maintenance.message || 'Shiftora is being updated. You can look around, but changes can’t be saved right now.'}</span></span>
+          <span style={{ flex: 1, fontSize: 13.5 }}><b style={{ fontWeight: 600 }}>Maintenance</b> <span className="sub">{maintenance.message || 'HourKeepr is being updated. You can look around, but changes can’t be saved right now.'}</span></span>
         </div>
       )}
       {items.map((a) => (

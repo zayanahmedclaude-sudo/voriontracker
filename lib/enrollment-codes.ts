@@ -101,7 +101,7 @@ export function decideEnrollment(input: {
 
 export const ENROLL_RATE_LIMIT = 10;
 type Window = { window: number; count: number };
-const RL_KEY = Symbol.for('shiftora.enrollRateLimit');
+const RL_KEY = Symbol.for('hourkeepr.enrollRateLimit');
 function windows(): Map<string, Window> {
   const g = globalThis as any;
   if (!g[RL_KEY]) g[RL_KEY] = new Map<string, Window>();

@@ -1,6 +1,6 @@
 // Platform staff sign-in (Phase 7, P2).
 //
-// Staff are Shiftora's own team. They are never tenant profiles and never use
+// Staff are HourKeepr's own team. They are never tenant profiles and never use
 // tenant tokens:
 //   - their token is signed with a different key (PLATFORM_JWT_SECRET, or a key
 //     derived from JWT_SECRET that a tenant token can never verify against),
@@ -15,8 +15,8 @@ import jwt from 'jsonwebtoken';
 import { NextResponse, type NextRequest } from 'next/server';
 import { pq, isMissingPlatformSchema, PLATFORM_MIGRATION_NEEDED } from './db';
 
-export const PLATFORM_COOKIE = 'shiftora_platform';
-const AUDIENCE = 'shiftora-platform';
+export const PLATFORM_COOKIE = 'hourkeepr_platform';
+const AUDIENCE = 'hourkeepr-platform';
 const SESSION_HOURS = 8;
 const IDLE_MINUTES = 30;
 
@@ -45,7 +45,7 @@ function key() {
   if (own) return own;
   const base = process.env.JWT_SECRET;
   if (!base) throw new Error('PLATFORM_JWT_SECRET or JWT_SECRET must be set');
-  return crypto.createHash('sha256').update(`shiftora-platform-staff:${base}`).digest('hex');
+  return crypto.createHash('sha256').update(`hourkeepr-platform-staff:${base}`).digest('hex');
 }
 
 type SessionClaims = { sub: string; sid: string; tv: number; purpose: 'platform' };

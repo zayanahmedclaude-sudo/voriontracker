@@ -1,4 +1,4 @@
-// Creates the first Shiftora Platform owner and prints a one-time invite link.
+// Creates the first HourKeepr Platform owner and prints a one-time invite link.
 //
 //   node scripts/platform-seed-owner.js --email you@company.com --name "Your Name" [--url https://app.example.com]
 //

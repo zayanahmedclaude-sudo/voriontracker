@@ -1,6 +1,6 @@
 'use client';
 
-// React versions of the Shiftora prototype's building blocks
+// React versions of the HourKeepr prototype's building blocks
 // (design/prototype/app.js). They only emit the prototype's class names, so
 // all styling comes from the prototype stylesheet in app/globals.css.
 

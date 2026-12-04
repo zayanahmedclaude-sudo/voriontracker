@@ -7,7 +7,7 @@ import { forgetSupportSession, supportState } from '@/lib/support-access';
 
 export const dynamic = 'force-dynamic';
 
-// The customer's side of Shiftora support access (Settings → Security).
+// The customer's side of HourKeepr support access (Settings → Security).
 // Super admins and admins see every request and decide:
 // POST { id, action: 'approve' | 'deny' | 'end' }. Approving starts the clock.
 

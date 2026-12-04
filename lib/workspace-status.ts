@@ -16,8 +16,8 @@ export async function workspaceBlocked(workspaceId: string): Promise<{ blocked: 
   const ws = await getWorkspaceRuntime(workspaceId);
   if (!BLOCKED_STATUSES.has(ws.status)) return { blocked: false };
   const message = ws.status === 'closed'
-    ? 'This company’s Shiftora workspace has been closed.'
-    : 'This company’s Shiftora workspace is suspended. Tracking is paused until it’s resumed. Contact your administrator.';
+    ? 'This company’s HourKeepr workspace has been closed.'
+    : 'This company’s HourKeepr workspace is suspended. Tracking is paused until it’s resumed. Contact your administrator.';
   return { blocked: true, status: ws.status, message };
 }
 

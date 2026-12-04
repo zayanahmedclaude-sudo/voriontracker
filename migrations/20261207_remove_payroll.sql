@@ -1,4 +1,4 @@
--- Payroll was removed from Shiftora. Drops only what 20261205_workforce.sql
+-- Payroll was removed from HourKeepr. Drops only what 20261205_workforce.sql
 -- added for payroll: the pay_rates and pay_periods tables and the
 -- workspace_settings.pay_rules column. Schedule, Timesheets, leave/swaps and
 -- Projects don't use any of them. Both tables were empty when this was written

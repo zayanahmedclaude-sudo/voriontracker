@@ -1,4 +1,4 @@
--- Shift flow for any company, any time zone (Shiftora, Phase 4 addendum).
+-- Shift flow for any company, any time zone (HourKeepr, Phase 4 addendum).
 -- Additive only. Tenant-ready: every new table and the settings row get a
 -- workspace_id that defaults to the single current workspace, with indexes
 -- that start with workspace_id. Phase 7 only has to fill and enforce it.
