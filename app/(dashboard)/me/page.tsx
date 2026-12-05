@@ -74,7 +74,7 @@ export default function MyDayPage() {
         <section className="card pad row" style={{ gap: 20, flexWrap: 'nowrap' }}>
           <div className="ring">
             <svg width="120" height="120" viewBox="0 0 120 120" aria-hidden="true">
-              <circle cx="60" cy="60" r="50" fill="none" stroke="#252C39" strokeWidth="11" />
+              <circle cx="60" cy="60" r="50" fill="none" style={{ stroke: 'var(--line)' }} strokeWidth="11" />
               <circle cx="60" cy="60" r="50" fill="none" stroke="#D4F65A" strokeWidth="11" strokeLinecap="round" strokeDasharray={`${Math.round((pct / 100) * 314)} 314`} transform="rotate(-90 60 60)" />
             </svg>
             <span style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', textAlign: 'center' }}>
@@ -134,7 +134,7 @@ export default function MyDayPage() {
                   <span className="av" style={{ width: 28, height: 28, fontSize: 10 }}>{initials(from)}</span>
                   <div style={{ flex: 1 }}>
                     <b style={{ fontWeight: 500 }}>{from}</b> <span className="note">{td.dateTime(m.created_at)}</span>
-                    <div className="sub" style={{ color: '#D5DAE3' }}>{m.description || m.title}</div>
+                    <div className="sub" style={{ color: 'var(--ink2)' }}>{m.description || m.title}</div>
                   </div>
                 </div>
               );

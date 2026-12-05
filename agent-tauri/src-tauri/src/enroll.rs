@@ -99,11 +99,25 @@ pub fn run(args: &[String]) -> ! {
     // environment so only the supervisor child receives it (set explicitly).
     let enroll_code = normalize_code(&std::env::var(ENROLL_CODE_ENV).unwrap_or_default());
     std::env::remove_var(ENROLL_CODE_ENV);
+    // The installer runs elevated, often as a different administrator account
+    // (over-the-shoulder UAC). WebView2's default data folder lives in that
+    // account's profile, which may be half-created or already used by a
+    // non-elevated process; WebView2 then shows a blank window. Use a fresh,
+    // machine-wide folder for each run instead.
+    let webview_root = std::env::var_os("ProgramData").map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir).join("HourKeepr").join("setup-webview");
+    if let Ok(entries) = std::fs::read_dir(&webview_root) {
+        for e in entries.flatten() { let _ = std::fs::remove_dir_all(e.path()); }
+    }
+    let webview_dir = webview_root.join(format!("{}-{}", std::process::id(), chrono::Utc::now().timestamp_millis()));
+    let _ = std::fs::create_dir_all(&webview_dir);
+    let cleanup_dir = webview_dir.clone();
     let app = tauri::Builder::default()
         .manage(EnrollDefaults { server, enroll_code })
         .invoke_handler(tauri::generate_handler![enroll_defaults, enroll_device, enroll_finish])
-        .setup(|app| {
+        .setup(move |app| {
             WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html#enroll".into()))
+                .data_directory(webview_dir)
                 .title("HourKeepr setup")
                 .background_color(if crate::platform::apps_use_light_theme() { tauri::window::Color(0xF6, 0xF7, 0xF3, 0xFF) } else { tauri::window::Color(0x0C, 0x0F, 0x14, 0xFF) })
                 .inner_size(440.0, 600.0)
@@ -117,6 +131,10 @@ pub fn run(args: &[String]) -> ! {
         })
         .build(tauri::generate_context!())
         .expect("error while building the enrollment window");
-    app.run(|_, _event: RunEvent| {});
+    app.run(move |_, event: RunEvent| {
+        // Best effort: WebView2 helper processes may still hold files; the
+        // next setup run removes leftovers.
+        if let RunEvent::Exit = event { let _ = std::fs::remove_dir_all(&cleanup_dir); }
+    });
     std::process::exit(EXIT_CODE.load(Ordering::SeqCst));
 }

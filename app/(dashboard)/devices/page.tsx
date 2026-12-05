@@ -23,10 +23,10 @@ const norm = (v: unknown) => String(v || '').trim().toLowerCase();
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const HEALTH: Record<Issue, [string, Tone]> = { dup: ['Duplicate', 'a'], left: ['Person left', 'a'], stale: ['Stale', 'n'], unassigned: ['Unassigned', 'a'], '': ['Healthy', 'g'] };
 const GROUP: Record<Exclude<Issue, ''>, { color: string; action: string; weight: number }> = {
-  dup: { color: '#FFC65C', action: 'Revoke old records', weight: 6 },
-  left: { color: '#FFC65C', action: 'Revoke their devices', weight: 4 },
-  unassigned: { color: '#FFC65C', action: 'Show them', weight: 3 },
-  stale: { color: '#8A93A5', action: 'Show them', weight: 2 },
+  dup: { color: 'var(--warning)', action: 'Revoke old records', weight: 6 },
+  left: { color: 'var(--warning)', action: 'Revoke their devices', weight: 4 },
+  unassigned: { color: 'var(--warning)', action: 'Show them', weight: 3 },
+  stale: { color: 'var(--mute)', action: 'Show them', weight: 2 },
 };
 
 export default function DevicesPage() {
@@ -227,13 +227,13 @@ export default function DevicesPage() {
         </div>
       </div>
 
-      {error && <div className="card empty" style={{ color: '#FF9A9A' }}>{error}</div>}
+      {error && <div className="card empty" style={{ color: 'var(--danger)' }}>{error}</div>}
 
       <section className="card" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(min(100%,260px),1fr))', overflow: 'hidden' }}>
         <div className="pad row" style={{ gap: 18, flexWrap: 'nowrap', borderRight: '1px solid var(--line)' }}>
           <div style={{ position: 'relative', width: 96, height: 96, flex: 'none' }}>
             <svg width="96" height="96" viewBox="0 0 96 96" aria-hidden="true">
-              <circle cx="48" cy="48" r="40" fill="none" stroke="#252C39" strokeWidth="9" />
+              <circle cx="48" cy="48" r="40" fill="none" style={{ stroke: 'var(--line)' }} strokeWidth="9" />
               <circle cx="48" cy="48" r="40" fill="none" stroke={score >= 100 ? '#5BE49B' : '#D4F65A'} strokeWidth="9" strokeLinecap="round" strokeDasharray={`${Math.round((score / 100) * 251)} 251`} transform="rotate(-90 48 48)" />
             </svg>
             <span className="disp" style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', fontSize: 26, fontWeight: 600 }}>{score}</span>
@@ -246,7 +246,7 @@ export default function DevicesPage() {
         <div className="pad span2" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <div className="note">{issues.length ? `Found ${plural(issues.length, 'issue')}` : 'Checks'}</div>
           {issues.length ? issues.map(({ g, list: l }) => (
-            <div key={g} className="row" style={{ flexWrap: 'nowrap', padding: '9px 12px', background: '#0F1117', border: '1px solid var(--line)', borderRadius: 10 }}>
+            <div key={g} className="row" style={{ flexWrap: 'nowrap', padding: '9px 12px', background: 'var(--bg)', border: '1px solid var(--line)', borderRadius: 10 }}>
               <span className="dot" style={{ background: GROUP[g].color }} />
               <span style={{ flex: 1, fontSize: 13 }}>{issueText(g, l)}</span>
               <button type="button" className={`btn sm ${g === 'dup' || g === 'left' ? 'p' : ''}`} onClick={() => fixIssue(g, l)}>{GROUP[g].action}</button>
@@ -256,7 +256,7 @@ export default function DevicesPage() {
       </section>
 
       {pending.length > 0 && (
-        <section className="card" style={{ borderColor: '#5E7A1E' }}>
+        <section className="card" style={{ borderColor: 'color-mix(in srgb, var(--daylight-text) 45%, transparent)' }}>
           <div className="hd"><h2>Waiting for approval</h2><span className="pill l">{pending.length} new</span></div>
           <div className="list">
             {pending.map((r) => {

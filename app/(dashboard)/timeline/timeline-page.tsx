@@ -266,7 +266,7 @@ export default function TimelinePage() {
               </p>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(170px,1fr))', gap: 8 }}>
                 {moments(sel).map(([t, label]) => (
-                  <div key={t + label} style={{ background: '#0F1117', border: '1px solid var(--line)', borderRadius: 10, padding: '10px 12px' }}>
+                  <div key={t + label} style={{ background: 'var(--bg)', border: '1px solid var(--line)', borderRadius: 10, padding: '10px 12px' }}>
                     <div className="mono" style={{ fontSize: 11.5, color: 'var(--lime)' }}>{t}</div>
                     <div style={{ fontSize: 13, marginTop: 3 }}>{label}</div>
                   </div>
@@ -323,7 +323,7 @@ export default function TimelinePage() {
               <div style={{ width: 130, flex: 'none' }} />
             </div>
             {loading ? <div className="empty">Loading activity…</div> : error ? <div className="empty">{error}</div> : list.length ? list.map((r) => (
-              <button key={r.id} type="button" className={`selbtn ${sel?.id === r.id ? 'on' : ''}`} onClick={() => setSelId(r.id)} style={{ borderTop: '1px solid #1F2530' }}>
+              <button key={r.id} type="button" className={`selbtn ${sel?.id === r.id ? 'on' : ''}`} onClick={() => setSelId(r.id)} style={{ borderTop: '1px solid var(--line-soft)' }}>
                 <div style={{ width: 158, flex: 'none' }}>
                   <div style={{ fontSize: 13, fontWeight: 500 }}>{r.name}</div>
                   <div className="mono note">{hm(r.total_seconds / 60)}</div>

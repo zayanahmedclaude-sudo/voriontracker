@@ -1,6 +1,6 @@
 [package]
 name = "vorion-tracker"
-version = "2.0.1"
+version = "2.0.0"
 description = "Vorion Tracker desktop agent"
 authors = ["Vorion Systems"]
 edition = "2021"

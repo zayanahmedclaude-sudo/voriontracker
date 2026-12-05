@@ -151,8 +151,8 @@ export default function IncidentsPage() {
           return (
             <button key={i.key} type="button" className="card" onClick={() => setSelKey(i.key)}
               style={{ textAlign: 'left', padding: '14px 16px', display: 'flex', gap: 14, color: 'var(--ink)', ...(sel?.key === i.key ? { borderColor: 'var(--lime)' } : {}) }}>
-              <span style={{ width: 36, height: 36, borderRadius: 10, display: 'grid', placeItems: 'center', flex: 'none', background: high ? '#2C1618' : '#2A2213' }}>
-                <Icon name="alert" size={17} color={high ? '#FF9A9A' : '#FFC65C'} />
+              <span style={{ width: 36, height: 36, borderRadius: 10, display: 'grid', placeItems: 'center', flex: 'none', background: high ? 'var(--danger-soft)' : 'var(--warning-soft)' }}>
+                <Icon name="alert" size={17} color={high ? 'var(--danger)' : 'var(--warning)'} />
               </span>
               <span style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 4 }}>
                 <span className="row" style={{ gap: 8 }}>

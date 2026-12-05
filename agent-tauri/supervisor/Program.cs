@@ -177,7 +177,20 @@ sealed class SupervisorWorker(SupervisorOptions options, ILogger<SupervisorWorke
         else if(command=="queue-list"){RequireExpectedPid(payload,allowed);var limit=payload.TryGetProperty("limit",out var requested)?requested.GetInt32():20;result=new{records=QueueStore.List(Math.Clamp(limit,1,20)),quotaBytes=QueueStore.MaxBytes,maxRecords=QueueStore.MaxRecords};}
         else if(command=="queue-delete"){RequireExpectedPid(payload,allowed);QueueStore.Delete(payload.GetProperty("localId").GetString()??"");result=new{deleted=true};}
         else if(command=="begin-update"){RequireExpectedPid(payload,allowed);lock(gate)updateWindowUntil=DateTime.UtcNow.AddMinutes(10);logger.LogInformation("Agent update window started; automatic process restart is suppressed");result=new{ready=true,until=updateWindowUntil};}
-        else if(command=="ping")result=new{mode="supervisor",ok=true}; else throw new InvalidOperationException("Unsupported supervisor command");
+        else if(command=="install-update"){
+          // Updates install as SYSTEM, so employees never see an administrator
+          // prompt. Only the supervised agent may ask, and only an installer
+          // signed with the pinned HourKeepr certificate, not older than the
+          // installed app, is run (UpdateInstaller).
+          RequireExpectedPid(payload,allowed);
+          var source=payload.TryGetProperty("path",out var p)?p.GetString()??"":"";
+          var staged=UpdateInstaller.Stage(source,options.AgentPath);
+          lock(gate)updateWindowUntil=DateTime.UtcNow.AddMinutes(10);
+          var installerPid=UpdateInstaller.Launch(staged);
+          logger.LogInformation("Verified update installer started as SYSTEM: {Installer} (PID {Pid})",staged,installerPid);
+          result=new{started=true,pid=installerPid};
+        }
+        else if(command=="ping")result=new{mode="supervisor",ok=true,installUpdate=true}; else throw new InvalidOperationException("Unsupported supervisor command");
         await writer.WriteLineAsync(JsonSerializer.Serialize(new{id=requestId,ok=true,result}).AsMemory(),requestTimeout.Token);
       } catch(Exception e){logger.LogWarning("Rejected supervisor IPC command: {Reason}",e.Message);await writer.WriteLineAsync(JsonSerializer.Serialize(new{id=requestId,ok=false,error=e.Message}).AsMemory(),requestTimeout.Token);}
     }
@@ -505,4 +518,96 @@ static class Native {
   [DllImport("userenv.dll",SetLastError=true)]public static extern bool CreateEnvironmentBlock(out IntPtr environment,IntPtr token,bool inherit); [DllImport("userenv.dll",SetLastError=true)]public static extern bool DestroyEnvironmentBlock(IntPtr environment);
   [DllImport("advapi32.dll",SetLastError=true,CharSet=CharSet.Unicode)]public static extern bool CreateProcessAsUser(IntPtr token,string app,string command,IntPtr pa,IntPtr ta,bool inherit,uint flags,IntPtr env,string? cwd,ref STARTUPINFO si,out PROCESS_INFORMATION pi);
   [DllImport("kernel32.dll",SetLastError=true)]public static extern bool CloseHandle(IntPtr h); [DllImport("kernel32.dll",SetLastError=true)]public static extern bool GetNamedPipeClientProcessId(IntPtr pipe,out uint pid);
+}
+
+/// Stages, verifies and runs an update installer for the agent, as SYSTEM.
+/// The agent passes the path of the installer it downloaded (already checked
+/// against the updater signature); this class trusts none of it:
+///   1. copies the file into ProgramData\VorionTracker\update (SYSTEM and
+///      Administrators only), so it cannot be swapped after the checks;
+///   2. requires a valid Authenticode signature (WinVerifyTrust) whose signer
+///      is the pinned certificate installed next to this supervisor
+///      (VorionPublic.cer, in Program Files);
+///   3. refuses an installer older than the installed agent (no downgrades);
+///   4. runs it silently with /S /UPDATE, detached, so it keeps running when
+///      its own hooks stop this service.
+static class UpdateInstaller {
+  const long MaxBytes = 300L * 1024 * 1024;
+  static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "VorionTracker", "update");
+
+  public static string Stage(string source, string agentPath) {
+    if (string.IsNullOrWhiteSpace(source) || !Path.IsPathFullyQualified(source)) throw new ArgumentException("Update installer path is not valid");
+    if (!source.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) throw new ArgumentException("Update installer must be an .exe file");
+    var info = new FileInfo(source);
+    if (!info.Exists) throw new FileNotFoundException("Update installer not found", source);
+    if (info.Length <= 0 || info.Length > MaxBytes) throw new InvalidDataException("Update installer size is not valid");
+    Directory.CreateDirectory(Root); SecretStore.ProtectDirectory(Root);
+    foreach (var old in Directory.EnumerateFiles(Root, "*.exe")) { try { File.Delete(old); } catch { } }
+    var staged = Path.Combine(Root, $"HourKeeprTrackerSetup-{Guid.NewGuid():N}.exe");
+    File.Copy(source, staged, false);
+    try { Verify(staged, agentPath); }
+    catch { try { File.Delete(staged); } catch { } throw; }
+    return staged;
+  }
+
+  static void Verify(string file, string agentPath) {
+    var trust = Trust.Verify(file);
+    if (trust != 0) throw new UnauthorizedAccessException($"Update installer signature is not trusted (0x{trust:X8})");
+    var pinnedPath = Path.Combine(Path.GetDirectoryName(Environment.ProcessPath!)!, "VorionPublic.cer");
+    if (!File.Exists(pinnedPath)) throw new FileNotFoundException("Pinned signing certificate missing", pinnedPath);
+    using var pinned = new System.Security.Cryptography.X509Certificates.X509Certificate2(pinnedPath);
+#pragma warning disable SYSLIB0057
+    using var signer = new System.Security.Cryptography.X509Certificates.X509Certificate2(System.Security.Cryptography.X509Certificates.X509Certificate.CreateFromSignedFile(file));
+#pragma warning restore SYSLIB0057
+    if (!string.Equals(signer.Thumbprint, pinned.Thumbprint, StringComparison.OrdinalIgnoreCase)) throw new UnauthorizedAccessException("Update installer is not signed by the HourKeepr certificate");
+    var next = VersionOf(file);
+    var current = File.Exists(agentPath) ? VersionOf(agentPath) : null;
+    if (next is null) throw new InvalidDataException("Update installer has no version");
+    if (current is not null && next < current) throw new InvalidOperationException($"Refusing to install {next} over {current}");
+  }
+
+  /// Leading "major.minor.patch" of the file's product version.
+  static Version? VersionOf(string file) {
+    var raw = FileVersionInfo.GetVersionInfo(file).ProductVersion ?? "";
+    var digits = new string(raw.TakeWhile(c => char.IsDigit(c) || c == '.').ToArray()).Trim('.');
+    return Version.TryParse(digits.Contains('.') ? digits : digits + ".0", out var v) ? new Version(v.Major, v.Minor, Math.Max(v.Build, 0)) : null;
+  }
+
+  public static int Launch(string staged) {
+    var start = new ProcessStartInfo(staged, "/S /UPDATE") { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Root };
+    using var process = Process.Start(start) ?? throw new InvalidOperationException("Update installer did not start");
+    return process.Id;
+  }
+
+  static class Trust {
+    static readonly Guid GenericVerifyV2 = new("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct FileInfoW { public uint cbStruct; [MarshalAs(UnmanagedType.LPWStr)] public string pcwszFilePath; public IntPtr hFile; public IntPtr pgKnownSubject; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct Data {
+      public uint cbStruct; public IntPtr pPolicyCallbackData; public IntPtr pSIPClientData; public uint dwUIChoice; public uint fdwRevocationChecks;
+      public uint dwUnionChoice; public IntPtr pFile; public uint dwStateAction; public IntPtr hWVTStateData; public IntPtr pwszURLReference;
+      public uint dwProvFlags; public uint dwUIContext; public IntPtr pSignatureSettings;
+    }
+    [DllImport("wintrust.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
+    static extern int WinVerifyTrust(IntPtr hwnd, [MarshalAs(UnmanagedType.LPStruct)] Guid action, ref Data data);
+    const uint WTD_UI_NONE = 2, WTD_REVOKE_NONE = 0, WTD_CHOICE_FILE = 1, WTD_STATEACTION_VERIFY = 1, WTD_STATEACTION_CLOSE = 2, WTD_REVOCATION_CHECK_NONE = 0x10;
+
+    /// 0 = signed and trusted; otherwise the WinVerifyTrust error code.
+    public static int Verify(string path) {
+      var file = new FileInfoW { cbStruct = (uint)Marshal.SizeOf<FileInfoW>(), pcwszFilePath = path };
+      var filePtr = Marshal.AllocHGlobal(Marshal.SizeOf<FileInfoW>());
+      try {
+        Marshal.StructureToPtr(file, filePtr, false);
+        var data = new Data { cbStruct = (uint)Marshal.SizeOf<Data>(), dwUIChoice = WTD_UI_NONE, fdwRevocationChecks = WTD_REVOKE_NONE, dwUnionChoice = WTD_CHOICE_FILE, pFile = filePtr, dwStateAction = WTD_STATEACTION_VERIFY, dwProvFlags = WTD_REVOCATION_CHECK_NONE };
+        var result = WinVerifyTrust(new IntPtr(-1), GenericVerifyV2, ref data);
+        data.dwStateAction = WTD_STATEACTION_CLOSE;
+        WinVerifyTrust(new IntPtr(-1), GenericVerifyV2, ref data);
+        return result;
+      } finally {
+        Marshal.DestroyStructure<FileInfoW>(filePtr);
+        Marshal.FreeHGlobal(filePtr);
+      }
+    }
+  }
 }

@@ -6,7 +6,8 @@ import { bindWorkspace } from '@/lib/tenant-context';
 import { isMissingSchema } from '@/lib/access';
 import { getMfaState, loadLoginProfile, sessionBody } from '@/lib/login';
 import { isInactiveAccountStatus } from '@/lib/roles';
-import { MIGRATION_NEEDED } from '@/lib/settings';
+import { MIGRATION_NEEDED, WEB_LOGIN_BLOCKED, getSettings, isWebLoginBlocked } from '@/lib/settings';
+import { normalizeRole } from '@/lib/roles';
 import { decryptSecret, encryptSecret, hashRecoveryCode, newRecoveryCodes, newTotpSecret, otpauthUri, verifyTotp } from '@/lib/totp';
 import { tenantRoute } from '@/lib/tenant-context';
 
@@ -140,6 +141,7 @@ async function finish(req: NextRequest, userId: string) {
   const profile = await loadLoginProfile({ id: userId });
   if (!profile) return err('Account not found', 404, corsHeaders(req));
   if (isInactiveAccountStatus(profile.account_status)) return err('This account is inactive. Please contact a super admin.', 403, corsHeaders(req));
+  if (isWebLoginBlocked(await getSettings(), profile.id, normalizeRole(profile.role))) return err(WEB_LOGIN_BLOCKED, 403, corsHeaders(req));
   return sessionBody(profile);
 }
 

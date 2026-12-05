@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { verifyStepToken } from '@/lib/auth';
-import { getSettings } from '@/lib/settings';
+import { WEB_LOGIN_BLOCKED, getSettings, isWebLoginBlocked } from '@/lib/settings';
 import { appOrigin, callbackUrl, domainAllowed, exchangeCode, verifyIdToken } from '@/lib/sso';
 import { loadLoginProfile, sessionBody } from '@/lib/login';
 import { canAccessWebApp, isInactiveAccountStatus, normalizeRole } from '@/lib/roles';
@@ -34,6 +34,7 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
     if (!profile) return fail(`There’s no HourKeepr account for ${email}. Ask your admin to invite you.`);
     if (isInactiveAccountStatus(profile.account_status)) return fail('This account is inactive. Please contact a super admin.');
     if (!canAccessWebApp(normalizeRole(profile.role))) return fail('Your role signs in through the desktop app, not the web.');
+    if (isWebLoginBlocked(settings, String(profile.id), normalizeRole(profile.role))) return fail(WEB_LOGIN_BLOCKED);
 
     // The identity provider handles its own second factor, so no HourKeepr code is asked here.
     const { token } = sessionBody(profile);

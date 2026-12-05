@@ -63,7 +63,7 @@ export function PasswordField({ id, value, onChange, placeholder, show, onToggle
 
 export function AuthError({ children }: { children: ReactNode }) {
   return (
-    <div className="card" role="alert" style={{ padding: '10px 12px', borderColor: '#4A2A2E', background: '#1E1214', color: '#FFB4B4', fontSize: 13 }}>
+    <div className="card" role="alert" style={{ padding: '10px 12px', borderColor: 'var(--danger-line)', background: 'var(--danger-soft)', color: 'var(--danger)', fontSize: 13 }}>
       {children}
     </div>
   );

@@ -288,7 +288,7 @@ export default function ScreenshotsPage() {
         <span className="note mono" title={`Times shown in ${td.zone}`}>{zoneShort(td.zone)}</span>
       </div>
 
-      {error && <div className="card empty" style={{ color: '#FF9A9A' }}>{error}</div>}
+      {error && <div className="card empty" style={{ color: 'var(--danger)' }}>{error}</div>}
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(180px,1fr))', gap: 12 }}>
         {loading ? <div className="empty card">Loading screenshots…</div> : shots.length ? shots.map((s) => {
@@ -318,7 +318,7 @@ export default function ScreenshotsPage() {
               <figcaption style={{ padding: '9px 11px', display: 'flex', flexDirection: 'column', gap: 3 }}>
                 <div className="row" style={{ justifyContent: 'space-between', fontSize: 12 }}>
                   <span className="mono">{timeOf(s.captured_at)}</span>
-                  <span style={{ color: a < 40 ? '#FF9A9A' : a < 75 ? 'var(--amber)' : 'var(--lime)' }}>{a}%</span>
+                  <span style={{ color: a < 40 ? 'var(--danger)' : a < 75 ? 'var(--amber)' : 'var(--lime)' }}>{a}%</span>
                 </div>
                 <div className="note" style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={s.active_app || ''}>{s.active_app || 'Unknown app'}</div>
                 {!userId && <div style={{ fontSize: 11.5, color: 'var(--ink2)' }}>{s.user_name}</div>}

@@ -14,6 +14,7 @@ import { useTimeDisplay } from '@/lib/useTimeDisplay';
 import WorkingHoursFlow, { reportDayText } from '@/components/WorkingHoursFlow';
 import { DAY_SHORT, zoneLabel } from '@/lib/working-hours';
 import AiToolsSettings from '@/components/AiToolsSettings';
+import WebLoginAccess, { type WebLogin } from '@/components/WebLoginAccess';
 
 type Integ = { connected: boolean; channel: string | null; events: string | null; connectedAt: string | null; target: string } | null;
 type S = {
@@ -22,6 +23,7 @@ type S = {
   requireSso: boolean; require2fa: boolean; sessionTimeoutMin: number; migrated: boolean; updatedAt: string | null;
   sso: { issuer: string; clientId: string; label: string; domains: string[]; hasSecret: boolean };
   integrations: Record<string, Integ>; ssoCallbackUrl: string; canEditSecurity: boolean;
+  webLogin?: WebLogin;
 };
 type Tab = 'General' | 'Tracking' | 'Integrations' | 'Security';
 
@@ -32,7 +34,7 @@ const withCurrent = <T extends number | string>(list: Array<[T, string]>, v: T, 
 
 function Row({ label, desc, children }: { label: string; desc: string; children: ReactNode }) {
   return (
-    <div className="row" style={{ flexWrap: 'nowrap', padding: '14px 0', borderTop: '1px solid #1F2530' }}>
+    <div className="row" style={{ flexWrap: 'nowrap', padding: '14px 0', borderTop: '1px solid var(--line)' }}>
       <div style={{ flex: 1 }}><div style={{ fontWeight: 500 }}>{label}</div><div className="note">{desc}</div></div>
       {children}
     </div>
@@ -172,12 +174,12 @@ function SettingsPage() {
       <Chips value={tab} onChange={setTab} options={[['General', undefined], ['Tracking', undefined], ['Integrations', undefined], ['Security', undefined]] as const} />
 
       {s && !s.migrated && (
-        <div className="card row" style={{ gap: 12, padding: '12px 16px', borderColor: '#4A3A18', background: '#1A160D' }}>
-          <Icon name="alert" size={18} color="#FFC65C" />
+        <div className="card row" style={{ gap: 12, padding: '12px 16px', borderColor: 'var(--warning)', background: 'var(--warning-soft)' }}>
+          <Icon name="alert" size={18} color="var(--warning)" />
           <span style={{ flex: 1, fontSize: 13.5 }}>Saving settings needs the database update in <span className="mono">migrations/20261203_roles_settings_security.sql</span>. You’re seeing the current built-in values.</span>
         </div>
       )}
-      {error && <div className="card empty" style={{ color: '#FF9A9A' }}>{error}</div>}
+      {error && <div className="card empty" style={{ color: 'var(--danger)' }}>{error}</div>}
       {!s && !error && <div className="card empty">Loading…</div>}
 
       {s && tab === 'General' && flowOpen && (
@@ -249,6 +251,7 @@ function SettingsPage() {
               {s.sso.issuer && <button type="button" className="btn sm d" disabled={secLocked} onClick={() => void put({ sso: null }, 'Single sign-on removed')}>Remove</button>}
             </div>
           </section>
+          <WebLoginAccess value={s.webLogin || { blockedRoles: [], allowUsers: [] }} disabled={secLocked} onSave={(webLogin, msg) => put({ webLogin }, msg)} />
           <section className="card pad">
             <h2>Access rules</h2>
             <Row label="Require single sign-on" desc="Everyone except Super Admins must sign in through your identity provider">

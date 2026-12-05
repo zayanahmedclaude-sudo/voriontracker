@@ -54,7 +54,7 @@ export function NoAccess({ module, home = '/home', label: pageLabel }: { module?
 
   return (
     <div className="card pad" style={{ maxWidth: 560, margin: '8vh auto 0', display: 'flex', flexDirection: 'column', gap: 14, alignItems: 'flex-start' }}>
-      <span style={{ width: 44, height: 44, borderRadius: 12, background: 'var(--s3)', display: 'grid', placeItems: 'center' }}><Icon name="lock" size={20} color="#FFC65C" /></span>
+      <span style={{ width: 44, height: 44, borderRadius: 12, background: 'var(--s3)', display: 'grid', placeItems: 'center' }}><Icon name="lock" size={20} color="var(--warning)" /></span>
       <h1 style={{ fontSize: 24, margin: 0 }}>You don’t have access to {label}</h1>
       <p className="sub" style={{ margin: 0 }}>
         {role ? <>Your role, <b style={{ color: 'var(--ink)' }}>{role}</b>, can’t open it.</> : 'Your role can’t open it.'} {module ? 'A Super Admin can change this in Roles & access.' : 'Only some built-in roles can open this page.'}

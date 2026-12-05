@@ -21,6 +21,12 @@ export type Integrations = {
   webhook?: { url: string; events?: string; connectedAt?: string };
 };
 
+/** Who may sign in to the web dashboard. Super Admins are never blocked. */
+export type WebLogin = {
+  blockedRoles: string[];   // roles that can't sign in on the web (desktop agent unaffected)
+  allowUsers: string[];     // profile ids let in even though their role is blocked
+};
+
 export type WorkspaceSettings = {
   companyName: string | null;
   timezone: string;
@@ -37,6 +43,7 @@ export type WorkspaceSettings = {
   sso: SsoConfig;
   integrations: Integrations;
   onboarding: Record<string, boolean>;
+  webLogin: WebLogin;
   /** Locale: first day of the week (0 Sun, 1 Mon, 6 Sat), 24-hour clock, date pattern. */
   weekStart: 0 | 1 | 6;
   clock24h: boolean;
@@ -66,6 +73,7 @@ export const SETTINGS_DEFAULTS: WorkspaceSettings = {
   sso: {},
   integrations: {},
   onboarding: {},
+  webLogin: { blockedRoles: [], allowUsers: [] },
   weekStart: 1,
   clock24h: false,
   dateFormat: 'd MMM yyyy',
@@ -116,6 +124,7 @@ function fromRow(r: any): WorkspaceSettings {
     sso: r.sso && typeof r.sso === 'object' ? r.sso : {},
     integrations: r.integrations && typeof r.integrations === 'object' ? r.integrations : {},
     onboarding: r.onboarding && typeof r.onboarding === 'object' ? r.onboarding : {},
+    webLogin: cleanWebLogin(r.web_login),
     weekStart: [0, 1, 6].includes(Number(r.week_start)) ? (Number(r.week_start) as 0 | 1 | 6) : 1,
     clock24h: !!r.clock_24h,
     dateFormat: DATE_FORMATS.includes(r.date_format) ? r.date_format : 'd MMM yyyy',
@@ -180,8 +189,29 @@ const COLUMNS: Record<string, string> = {
   workDays: 'work_days', screenshotIntervalSec: 'screenshot_interval_sec', blurScreenshots: 'blur_screenshots',
   idleAfterSec: 'idle_after_sec', privacyPageEnabled: 'privacy_page_enabled', requireSso: 'require_sso',
   require2fa: 'require_2fa', sessionTimeoutMin: 'session_timeout_min', sso: 'sso', integrations: 'integrations',
-  onboarding: 'onboarding', weekStart: 'week_start', clock24h: 'clock_24h', dateFormat: 'date_format',
+  onboarding: 'onboarding', webLogin: 'web_login', weekStart: 'week_start', clock24h: 'clock_24h', dateFormat: 'date_format',
 };
+
+const BLOCKABLE_ROLES = ['admin', 'hr', 'executive', 'client', 'qa_manager', 'qa_lead', 'qa', 'employee'];
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function cleanWebLogin(v: unknown): WebLogin {
+  const src = v && typeof v === 'object' ? (v as Record<string, unknown>) : {};
+  const list = (x: unknown) => (Array.isArray(x) ? [...new Set(x.map((i) => String(i)))] : []);
+  return {
+    blockedRoles: list(src.blockedRoles).filter((r) => BLOCKABLE_ROLES.includes(r)),
+    allowUsers: list(src.allowUsers).filter((id) => UUID_RE.test(id)).slice(0, 500),
+  };
+}
+
+/** True when this person may not sign in to the web dashboard. */
+export function isWebLoginBlocked(s: Pick<WorkspaceSettings, 'webLogin'>, userId: string, role: string) {
+  if (role === 'superadmin') return false;
+  if (s.webLogin.allowUsers.includes(userId)) return false;
+  return s.webLogin.blockedRoles.includes(role);
+}
+
+export const WEB_LOGIN_BLOCKED = 'Your company has turned off web dashboard sign-in for your account. Use the desktop app or ask a Super Admin.';
 
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
@@ -228,6 +258,7 @@ export function validateSettingsPatch(input: Record<string, unknown>): Partial<W
       case 'dateFormat':
         if (!DATE_FORMATS.includes(String(v))) throw new Error('Unknown date format');
         out[k] = String(v); break;
+      case 'webLogin': out[k] = cleanWebLogin(v); break;
       case 'onboarding': {
         const src = v && typeof v === 'object' ? (v as Record<string, unknown>) : {};
         out[k] = Object.fromEntries(Object.entries(src).filter(([key]) => /^[a-z_]{1,32}$/.test(key)).map(([key, val]) => [key, !!val]));
@@ -258,8 +289,8 @@ export async function updateSettings(patch: Partial<WorkspaceSettings>, userId: 
       [tz, ds, de, from, userId, currentWorkspaceId()],
     );
   }
-  const sets = entries.map(([k], i) => `${COLUMNS[k]} = $${i + 1}${['sso', 'integrations', 'onboarding'].includes(k) ? '::jsonb' : ''}`);
-  const values = entries.map(([k, v]) => (['sso', 'integrations', 'onboarding'].includes(k) ? JSON.stringify(v) : v));
+  const sets = entries.map(([k], i) => `${COLUMNS[k]} = $${i + 1}${['sso', 'integrations', 'onboarding', 'webLogin'].includes(k) ? '::jsonb' : ''}`);
+  const values = entries.map(([k, v]) => (['sso', 'integrations', 'onboarding', 'webLogin'].includes(k) ? JSON.stringify(v) : v));
   const ws = currentWorkspaceId();
   // One row per workspace (unique workspace_settings(workspace_id)). The legacy
   // id column keeps 1 for the default workspace until 20261223 drops id = 1.

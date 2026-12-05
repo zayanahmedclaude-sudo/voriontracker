@@ -172,7 +172,7 @@ export default function DeployPage() {
                 ? <a className="btn p" href={URLS[os]} download><Icon name="download" size={14} color="#0C0F14" />Download installer</a>
                 : <button type="button" className="btn" disabled>Not available yet</button>}
             </div>
-            <ol style={{ margin: 0, paddingLeft: 20, display: 'flex', flexDirection: 'column', gap: 6, color: '#D5DAE3' }}>
+            <ol style={{ margin: 0, paddingLeft: 20, display: 'flex', flexDirection: 'column', gap: 6, color: 'var(--ink2)' }}>
               {info.steps.map((s) => <li key={s}>{s}</li>)}
             </ol>
             <div className="fld">
@@ -191,7 +191,7 @@ export default function DeployPage() {
             {[['Enrolled devices', devices ? devices.filter((d) => d.status === 'active').length : '…'], ['Waiting for approval', devices ? pending : '…'], ['People without a device', devices ? need.length : '…']].map(([l, v]) => (
               <div key={String(l)} className="row" style={{ justifyContent: 'space-between' }}><span className="sub">{l}</span><b className="disp">{v}</b></div>
             ))}
-            <div style={{ borderTop: '1px solid #1F2530', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ borderTop: '1px solid var(--line-soft)', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
               <span className="note">Still need the agent</span>
               {need.length ? need.slice(0, 8).map((p) => (
                 <div key={p.id} className="row" style={{ flexWrap: 'nowrap' }}>

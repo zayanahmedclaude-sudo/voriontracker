@@ -40,14 +40,14 @@ export function AnnouncementBanner() {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 14 }}>
       {maintenance && (
-        <div className="card row" role="alert" style={{ padding: '10px 14px', flexWrap: 'nowrap', gap: 10, borderColor: '#4A3A1A' }}>
+        <div className="card row" role="alert" style={{ padding: '10px 14px', flexWrap: 'nowrap', gap: 10, borderColor: 'color-mix(in srgb, var(--warning) 35%, transparent)' }}>
           <Icon name="alert" size={16} color="var(--amber)" />
           <span style={{ flex: 1, fontSize: 13.5 }}><b style={{ fontWeight: 600 }}>Maintenance</b> <span className="sub">{maintenance.message || 'HourKeepr is being updated. You can look around, but changes can’t be saved right now.'}</span></span>
         </div>
       )}
       {items.map((a) => (
         <div key={a.id} className="card row" role="status"
-          style={{ padding: '10px 14px', flexWrap: 'nowrap', gap: 10, borderColor: a.tone === 'warning' ? '#4A3A1A' : undefined }}>
+          style={{ padding: '10px 14px', flexWrap: 'nowrap', gap: 10, borderColor: a.tone === 'warning' ? 'color-mix(in srgb, var(--warning) 35%, transparent)' : undefined }}>
           <Icon name="mega" size={16} color={a.tone === 'warning' ? 'var(--amber)' : 'var(--lime)'} />
           <span style={{ flex: 1, fontSize: 13.5 }}><b style={{ fontWeight: 600 }}>{a.title}</b> <span className="sub">{a.body}</span></span>
           <button type="button" className="btn gh sm" aria-label="Dismiss announcement" onClick={() => close(a.id)}><Icon name="x" size={14} /></button>

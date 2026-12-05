@@ -14,7 +14,7 @@ import { useTeam } from '@/lib/useTeam';
 type Dept = { id: string; name: string; description: string | null };
 type Person = { id: string; name: string; department_id?: string | null; role?: string; account_status?: string | null };
 type Filter = 'All' | 'With members' | 'Empty';
-const TONES = [['#1F2A0E', '#D4F65A'], ['#132235', '#7AB8FF'], ['#2A2213', '#FFC65C'], ['#1E1A2E', '#C9B8FF'], ['#14261C', '#5BE49B']];
+const TONES = [['var(--daylight-soft)', 'var(--daylight-text)'], ['var(--info-soft)', 'var(--info)'], ['var(--warning-soft)', 'var(--warning)'], ['var(--dusk-soft)', 'var(--dusk)'], ['var(--success-soft)', 'var(--success)']];
 
 export default function TeamsPage() {
   const { token, user } = useAuthStore();
@@ -120,7 +120,7 @@ export default function TeamsPage() {
                 </div>
                 {avg != null && <span className="mono" style={{ fontSize: 12, color: avg > 70 ? 'var(--lime)' : 'var(--amber)' }}>{avg}% activity</span>}
               </div>
-              <div className="row" style={{ borderTop: '1px solid #1F2530', paddingTop: 12 }}>
+              <div className="row" style={{ borderTop: '1px solid var(--line-soft)', paddingTop: 12 }}>
                 <button type="button" className="btn sm" style={{ flex: 1 }} onClick={() => router.push(`/people?department=${encodeURIComponent(d.id)}`)}>View people</button>
                 <button type="button" className="btn sm" style={{ flex: 1 }} onClick={() => router.push('/policies')}>Policies</button>
                 {canDelete && <button type="button" className="btn sm d" onClick={() => remove(d)} aria-label={`Delete ${d.name}`}><Icon name="trash" size={14} /></button>}

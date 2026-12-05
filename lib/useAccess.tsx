@@ -6,7 +6,8 @@
 import { setWorkspaceShift } from './shifts';
 import { zoneShort } from './format';
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
-import { apiFetch } from '@/lib/api-client';
+import { ApiError, apiFetch } from '@/lib/api-client';
+import { useAuthStore } from '@/store/auth';
 import { canUse, type ModuleKey, type Op, type PermissionMap } from '@/lib/access-model';
 import type { Role } from '@/lib/roles';
 
@@ -60,8 +61,14 @@ export function AccessProvider({ token, children }: { token: string | null; chil
       // Shift helpers (lib/shifts) follow the workspace shift from here on.
       setWorkspaceShift(next.settings);
       setAccess(next);
-    } catch {
-      // Keep the old role rules if this fails; the API still enforces access.
+    } catch (e) {
+      // A Super Admin turned off web sign-in for this person: end the session.
+      if (e instanceof ApiError && e.code === 'web_login_disabled') {
+        useAuthStore.getState().logout();
+        window.location.replace(`/login?sso_error=${encodeURIComponent(e.message)}`);
+        return;
+      }
+      // Otherwise keep the old role rules; the API still enforces access.
     } finally {
       setLoading(false);
     }

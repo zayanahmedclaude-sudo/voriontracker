@@ -13,7 +13,7 @@ export const dynamic = 'force-dynamic';
 // Tracking and Integrations; only Super Admins can change Security
 // (SSO, two-step sign-in, session timeout).
 
-const SECURITY_KEYS = ['requireSso', 'require2fa', 'sessionTimeoutMin', 'sso'];
+const SECURITY_KEYS = ['requireSso', 'require2fa', 'sessionTimeoutMin', 'sso', 'webLogin'];
 
 async function manager(req: NextRequest) {
   const user = await requireAuth(req);
@@ -99,7 +99,10 @@ export const PUT = tenantRoute(async function PUT(req: NextRequest) {
     const nextSso = patch.sso ?? current.sso;
     if ((patch.requireSso ?? current.requireSso) && !nextSso.issuer) return err('Set up single sign-on before requiring it', 400);
 
-    const saved = await updateSettings(patch, user.sub);
+    const saved = await updateSettings(patch, user.sub).catch((e) => {
+      if (body.webLogin !== undefined && isMissingSchema(e)) throw new Error('Run migrations/20261230_web_login_access.sql on the database first.');
+      throw e;
+    });
     return ok({ ...publicSettings(saved), ssoCallbackUrl: callbackUrl(req), canEditSecurity: isSuper });
   } catch (e) { return fail(e, 'Couldn’t save settings'); }
 });

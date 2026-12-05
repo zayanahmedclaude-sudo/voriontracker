@@ -119,7 +119,7 @@ function RecordingsInner() {
         </section>
       )}
 
-      {error && <div className="card empty" style={{ color: '#FF9A9A' }}>{error}</div>}
+      {error && <div className="card empty" style={{ color: 'var(--danger)' }}>{error}</div>}
 
       <section className="card">
         <div className="list">

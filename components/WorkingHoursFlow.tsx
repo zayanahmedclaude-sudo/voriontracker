@@ -130,7 +130,7 @@ function Choice({ on, onClick, title, desc, children }: { on: boolean; onClick: 
     <div className="card pad" style={{ borderColor: on ? 'var(--lime)' : undefined, display: 'flex', flexDirection: 'column', gap: 12 }}>
       <button type="button" aria-pressed={on} onClick={onClick}
         style={{ background: 'none', border: 0, padding: 0, color: 'inherit', font: 'inherit', textAlign: 'left', cursor: 'pointer', display: 'flex', gap: 10, alignItems: 'flex-start' }}>
-        <span style={{ width: 18, height: 18, borderRadius: '50%', flex: 'none', marginTop: 2, border: on ? '5px solid var(--lime)' : '1.5px solid #3A4150' }} aria-hidden="true" />
+        <span style={{ width: 18, height: 18, borderRadius: '50%', flex: 'none', marginTop: 2, border: on ? '5px solid var(--lime)' : '1.5px solid var(--line2)' }} aria-hidden="true" />
         <span><b style={{ fontWeight: 600 }}>{title}</b><span className="note" style={{ display: 'block', marginTop: 2 }}>{desc}</span></span>
       </button>
       {on && children}
@@ -397,11 +397,11 @@ export default function WorkingHoursFlow({ onClose, onDone }: { onClose: () => v
         <button type="button" className="btn sm gh" onClick={onClose}><Icon name="x" size={14} />Close</button>
       </div>
       <div className="pad" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>{body}</div>
-      {foot && <div className="hd" style={{ borderTop: '1px solid #1F2530', borderBottom: 0, justifyContent: 'flex-end' }}>{foot}</div>}
+      {foot && <div className="hd" style={{ borderTop: '1px solid var(--line-soft)', borderBottom: 0, justifyContent: 'flex-end' }}>{foot}</div>}
     </section>
   );
 
-  if (error) return frame(<div className="empty" style={{ color: '#FF9A9A' }}>{error}</div>);
+  if (error) return frame(<div className="empty" style={{ color: 'var(--danger)' }}>{error}</div>);
   if (!data) return frame(<div className="empty">Loading working hours…</div>);
   if (!data.migrated || !data.settings) return frame(<div className="sub">Working hours need the database update in <span className="mono">migrations/20261206_shift_timezones.sql</span>.</div>);
   if (!data.canEdit) return frame(<><div className="note">Only Super Admins and Admins can change working hours.</div><WorkingHoursSummary data={data} prefs={prefs} /></>);

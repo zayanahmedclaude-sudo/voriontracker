@@ -9,7 +9,7 @@ import { canAccessWebApp, canUseDesktopAgent, isInactiveAccountStatus, normalize
 import { ensureProfileSchema } from '@/lib/schema';
 import { NextResponse } from 'next/server';
 import { completeWebLogin, sessionBody } from '@/lib/login';
-import { getSettings } from '@/lib/settings';
+import { WEB_LOGIN_BLOCKED, getSettings, isWebLoginBlocked } from '@/lib/settings';
 import { bindWorkspace, tenantRoute } from '@/lib/tenant-context';
 
 // This route depends on runtime env/DB state — never statically evaluate it.
@@ -184,6 +184,9 @@ export const POST = tenantRoute(async function POST(req: NextRequest) {
     // Single sign-on required: passwords stop working on the web, except for
     // Super Admins so nobody is locked out if the identity provider breaks.
     const settings = await getSettings();
+    if (isWebLoginBlocked(settings, String(profile.id), profile.role)) {
+      return NextResponse.json({ error: WEB_LOGIN_BLOCKED, code: 'web_login_disabled' }, { status: 403, headers: corsHeaders(req) });
+    }
     if (settings.requireSso && settings.sso.issuer && profile.role !== 'superadmin') {
       return NextResponse.json({ error: 'Your company signs in with single sign-on. Use the SSO button.', code: 'sso_required' }, { status: 403, headers: corsHeaders(req) });
     }

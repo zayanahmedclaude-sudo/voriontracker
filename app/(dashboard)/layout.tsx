@@ -418,7 +418,7 @@ function Frame({ nav, role, user, theme, onToggleTheme, onSignOut, children }: {
 
   const go = (href: string) => { closeModal(); router.push(href); };
   const noteRows: Array<[IconName, string, string, string, string]> = [
-    ...(pending > 0 ? [['key', '#FFC65C', `${pending} access ${pending === 1 ? 'request is' : 'requests are'} waiting for you.`, 'Review', '/roles?tab=requests'] as [IconName, string, string, string, string]] : []),
+    ...(pending > 0 ? [['key', 'var(--warning)', `${pending} access ${pending === 1 ? 'request is' : 'requests are'} waiting for you.`, 'Review', '/roles?tab=requests'] as [IconName, string, string, string, string]] : []),
     ...(pendingEmp > 0 ? [['card', '#B7A2FF', `${pendingEmp} employee ${pendingEmp === 1 ? 'request is' : 'requests are'} waiting for a decision.`, 'Review', '/timesheets'] as [IconName, string, string, string, string]] : []),
     ...(unread > 0 ? [['msg', '#D4F65A', `${unread} unread ${unread === 1 ? 'message' : 'messages'}.`, 'Read', portalOnly ? '/me/inbox' : '/inbox'] as [IconName, string, string, string, string]] : []),
   ];
@@ -458,7 +458,7 @@ function Frame({ nav, role, user, theme, onToggleTheme, onSignOut, children }: {
           </div>
         ))}
 
-        <div style={{ marginTop: 'auto', borderTop: '1px solid #1F2530', paddingTop: 14, display: 'flex', alignItems: 'center', gap: 10, paddingLeft: 6 }}>
+        <div style={{ marginTop: 'auto', borderTop: '1px solid var(--line-soft)', paddingTop: 14, display: 'flex', alignItems: 'center', gap: 10, paddingLeft: 6 }}>
           <span className="av" style={{ color: 'var(--lime)' }}>{initials(user.name)}</span>
           <span style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
             <span style={{ fontSize: 13, fontWeight: 500 }}>{user.name}</span>
@@ -482,7 +482,7 @@ function Frame({ nav, role, user, theme, onToggleTheme, onSignOut, children }: {
               <button type="button" className="btn gh sm mono" onClick={openTimeDisplay}
                 title={`Times shown in ${td.zone} (${td.mode === 'my' ? 'my time' : td.mode === 'shift' ? 'shift time' : 'workspace time'}). Change`}
                 aria-label={`Times shown in ${zoneCity(td.zone)}, ${todayZone}. Change time display`}>{todayZone}</button>
-              {shift && <><span style={{ color: '#4A5263' }}>/</span>
+              {shift && <><span style={{ color: 'var(--line-strong)' }}>/</span>
               <span>Shift {shift}</span></>}
             </div>
             <div className="row">

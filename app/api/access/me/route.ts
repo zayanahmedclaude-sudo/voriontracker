@@ -1,9 +1,10 @@
 import { NextRequest } from 'next/server';
 import { err, ok, requireAuth } from '@/lib/api';
 import { getAccess, isMissingSchema } from '@/lib/access';
-import { getSettings } from '@/lib/settings';
+import { WEB_LOGIN_BLOCKED, getSettings, isWebLoginBlocked } from '@/lib/settings';
 import { queryRows, wsId } from '@/lib/db';
 import { tenantRoute } from '@/lib/tenant-context';
+import { NextResponse } from 'next/server';
 
 export const dynamic = 'force-dynamic';
 
@@ -14,6 +15,11 @@ export const GET = tenantRoute(async function GET(req: NextRequest) {
   if ('status' in user) return user;
   try {
     const [access, settings] = await Promise.all([getAccess(user.sub, user.role), getSettings()]);
+    // Web dashboard sign-in turned off for this person: end sessions that were already open.
+    // Support sessions (HourKeepr staff) are not affected.
+    if (!(user as { support?: unknown }).support && isWebLoginBlocked(settings, user.sub, user.role)) {
+      return NextResponse.json({ error: WEB_LOGIN_BLOCKED, code: 'web_login_disabled' }, { status: 403 });
+    }
     let pendingRequests = 0;
     if (access.role === 'superadmin' && settings.migrated) {
       try {

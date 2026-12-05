@@ -103,6 +103,25 @@ pub async fn begin_update() -> Result<()> {
     if r.ok { Ok(()) } else { Err(anyhow!(r.error.unwrap_or_else(|| "Supervisor rejected update preparation".into()))) }
 }
 
+/// Outcome of asking the supervisor to install an update as SYSTEM.
+pub enum InstallUpdate {
+    /// The verified installer is running; the service stops this process soon.
+    Started,
+    /// This supervisor predates the command (built before 2.0.0).
+    Unsupported,
+}
+
+/// Hands the downloaded installer to the LocalSystem service, which checks
+/// its signature and version and runs it silently: no administrator prompt.
+pub async fn install_update(installer: &std::path::Path) -> Result<InstallUpdate> {
+    let path = installer.to_string_lossy().to_string();
+    let r = send(json!({ "command": "install-update", "pid": pid(), "path": path }), Duration::from_secs(60)).await?;
+    if r.ok { return Ok(InstallUpdate::Started); }
+    let error = r.error.unwrap_or_default();
+    if error.contains("Unsupported supervisor command") { return Ok(InstallUpdate::Unsupported); }
+    Err(anyhow!(if error.is_empty() { "The supervisor could not install the update".to_string() } else { error }))
+}
+
 // Note: the administrator-stop credential check lives entirely in the
 // supervisor process (VorionSupervisor.exe --stop shows a native Windows
 // prompt and the LocalSystem service verifies it); the agent never handles

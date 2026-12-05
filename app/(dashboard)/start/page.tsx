@@ -63,7 +63,7 @@ export default function StartPage() {
       <section className="card pad row" style={{ gap: 20, flexWrap: 'nowrap' }}>
         <div className="ring" style={{ width: 96, height: 96 }}>
           <svg width="96" height="96" viewBox="0 0 96 96" aria-hidden="true">
-            <circle cx="48" cy="48" r="40" fill="none" stroke="#252C39" strokeWidth="9" />
+            <circle cx="48" cy="48" r="40" fill="none" style={{ stroke: 'var(--line)' }} strokeWidth="9" />
             <circle cx="48" cy="48" r="40" fill="none" stroke="#D4F65A" strokeWidth="9" strokeLinecap="round" strokeDasharray={`${Math.round((done / total) * 251)} 251`} transform="rotate(-90 48 48)" />
           </svg>
           <span className="disp" style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', fontSize: 22, fontWeight: 600 }}>{loading ? '…' : `${done}/${steps.length}`}</span>
@@ -82,7 +82,7 @@ export default function StartPage() {
         <div className="list">
           {loading ? <div className="empty">Loading…</div> : steps.map((s) => (
             <div className="li" key={s.key}>
-              <span style={{ width: 28, height: 28, borderRadius: '50%', display: 'grid', placeItems: 'center', flex: 'none', ...(s.done ? { background: 'var(--lime)' } : { border: '1.5px solid #3A4150' }) }}>
+              <span style={{ width: 28, height: 28, borderRadius: '50%', display: 'grid', placeItems: 'center', flex: 'none', ...(s.done ? { background: 'var(--lime)' } : { border: '1.5px solid var(--line2)' }) }}>
                 {s.done && <Icon name="check" size={15} color="#0C0F14" />}
               </span>
               <div style={{ flex: '1 1 220px' }}>

@@ -169,7 +169,7 @@ export default function IntegrityPage() {
         </span>
       </div>
 
-      {error && <div className="card empty" style={{ color: '#FF9A9A' }}>{error}</div>}
+      {error && <div className="card empty" style={{ color: 'var(--danger)' }}>{error}</div>}
 
       <Kpis items={[
         { label: 'Open flags', value: k ? k.open : '–', valueColor: k?.open ? 'var(--amber)' : undefined },

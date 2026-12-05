@@ -156,7 +156,28 @@ pub async fn install(agent: &Arc<Agent>) -> Value {
         tracing::info!("[UPDATER] supervisor restart suppression enabled");
     }
     agent.blocker.remove().await;
-    // Windows: launches the installer and exits this process.
+    // Packaged Windows builds: the supervisor service installs the update as
+    // SYSTEM (signature + version checked there), so employees never get an
+    // administrator prompt. The bytes were already verified against the
+    // updater signature by `download`.
+    if cfg!(windows) && !config::is_dev() {
+        match install_through_supervisor(&update.version, &bytes).await {
+            Ok(true) => {
+                tracing::info!("[UPDATER] {} is installing through the supervisor", update.version);
+                agent.emit("updater:installing", merge(agent.updater.status(), json!({ "version": update.version })));
+                return json!({ "ok": true });
+            }
+            Ok(false) => tracing::warn!("[UPDATER] supervisor cannot install updates; using the interactive installer"),
+            Err(e) => {
+                let message = format!("The update could not be installed: {e}");
+                tracing::error!("[UPDATER] {message}");
+                agent.emit("updater:error", merge(agent.updater.status(), json!({ "message": message })));
+                return json!({ "ok": false, "error": message });
+            }
+        }
+    }
+    // Fallback (older supervisor, development): launches the installer and
+    // exits this process; Windows asks for administrator rights.
     match update.install(bytes) {
         Ok(()) => json!({ "ok": true }),
         Err(e) => {
@@ -164,6 +185,18 @@ pub async fn install(agent: &Arc<Agent>) -> Value {
             agent.emit("updater:error", merge(agent.updater.status(), json!({ "message": message })));
             json!({ "ok": false, "error": message })
         }
+    }
+}
+
+/// Writes the installer to this user's temp folder and asks the supervisor to
+/// run it. Ok(false) = the supervisor predates the command.
+async fn install_through_supervisor(version: &str, bytes: &[u8]) -> anyhow::Result<bool> {
+    let safe: String = version.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '-').collect();
+    let path = std::env::temp_dir().join(format!("HourKeeprTrackerSetup-{safe}.exe"));
+    tokio::fs::write(&path, bytes).await?;
+    match crate::supervisor::install_update(&path).await? {
+        crate::supervisor::InstallUpdate::Started => Ok(true),
+        crate::supervisor::InstallUpdate::Unsupported => Ok(false),
     }
 }
 

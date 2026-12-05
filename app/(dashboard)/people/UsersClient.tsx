@@ -454,7 +454,7 @@ export default function UsersClient({ initialUsers }: { initialUsers: any[] }) {
       </div>
 
       {notice && <div className="card pad row" style={{ gap: 10, color: 'var(--green)' }}><Icon name="check" size={16} />{notice}</div>}
-      {error && !show && !deleting && <div className="card pad" style={{ color: '#FF9A9A' }}>{error}</div>}
+      {error && !show && !deleting && <div className="card pad" style={{ color: 'var(--danger)' }}>{error}</div>}
 
       <section className="card">
         <div className="hd">
@@ -545,7 +545,7 @@ export default function UsersClient({ initialUsers }: { initialUsers: any[] }) {
             </tbody>
           </table>
         </div>
-        <div className="hd" style={{ borderTop: '1px solid #1F2530', borderBottom: 0 }}>
+        <div className="hd" style={{ borderTop: '1px solid var(--line-soft)', borderBottom: 0 }}>
           <span className="note">Showing {filteredUsers.length}</span>
           {filtersOn && (
             <button type="button" className="btn sm gh" onClick={() => { setFilter('search', ''); setFilter('role', ''); setFilter('departmentId', ''); setFilter('employmentType', ''); }}>Clear filters</button>
@@ -610,7 +610,7 @@ export default function UsersClient({ initialUsers }: { initialUsers: any[] }) {
                 <div className="note">Already assigned: {currentEmployeeAssignments.map((x) => `${x.clientName} (${getShiftLabel(x.shiftType, viewerTimeZone)})`).join(', ')}</div>
               )}
               <div className="note">Changing the account to Left or Terminated stops tracking right away. Past data is kept.</div>
-              {error && <div style={{ color: '#FF9A9A', fontSize: 13 }}>{error}</div>}
+              {error && <div style={{ color: 'var(--danger)', fontSize: 13 }}>{error}</div>}
             </form>
             <div className="ft">
               <button type="button" className="btn" onClick={closeForm}>Cancel</button>
@@ -626,7 +626,7 @@ export default function UsersClient({ initialUsers }: { initialUsers: any[] }) {
             <div className="hd"><h2 id="delete-user-title">Delete {deleting.name}?</h2><button type="button" className="btn gh sm" aria-label="Close" onClick={() => setDeleting(null)}><Icon name="x" /></button></div>
             <div className="bdy">
               <p className="sub" style={{ margin: 0 }}>This permanently deletes {deleting.name} ({deleting.email}). It can’t be undone. To stop tracking but keep the record, set the account to Left instead.</p>
-              {error && <div style={{ color: '#FF9A9A', fontSize: 13 }}>{error}</div>}
+              {error && <div style={{ color: 'var(--danger)', fontSize: 13 }}>{error}</div>}
             </div>
             <div className="ft">
               <button type="button" className="btn" disabled={saving} onClick={() => { setDeleting(null); setError(''); }}>Cancel</button>

@@ -125,14 +125,14 @@ Var LegacyDir
   Pop $R2
   Pop $R5
   ${If} $R2 != 0
-    MessageBox MB_ICONSTOP "Could not install the HourKeepr code-signing certificate:$\r$\n$R5"
+    MessageBox MB_ICONSTOP "Could not install the HourKeepr code-signing certificate:$\r$\n$R5" /SD IDOK
     Abort
   ${EndIf}
   nsExec::ExecToStack '"$SYSDIR\certutil.exe" -addstore -f "TrustedPublisher" "$INSTDIR\VorionPublic.cer"'
   Pop $R2
   Pop $R5
   ${If} $R2 != 0
-    MessageBox MB_ICONSTOP "Could not trust the HourKeepr software publisher:$\r$\n$R5"
+    MessageBox MB_ICONSTOP "Could not trust the HourKeepr software publisher:$\r$\n$R5" /SD IDOK
     Abort
   ${EndIf}
 
@@ -151,7 +151,7 @@ Var LegacyDir
     ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --enroll --server "$VorionServerUrl"' $R2
     System::Call 'Kernel32::SetEnvironmentVariable(t "VORION_ENROLL_CODE", i 0) i .R4'
     ${If} $R2 != 0
-      MessageBox MB_ICONSTOP "Device enrollment was not completed. Run setup again to enroll this computer."
+      MessageBox MB_ICONSTOP "Device enrollment was not completed. Run setup again to enroll this computer." /SD IDOK
       Abort
     ${EndIf}
   ${Else}
@@ -173,7 +173,7 @@ Var LegacyDir
     StrCpy $VorionDeviceToken ""
     StrCpy $VorionEnrollCode ""
     ${If} $R2 != 0
-      MessageBox MB_ICONSTOP "HourKeepr supervisor installation failed:$\r$\n$R5"
+      MessageBox MB_ICONSTOP "HourKeepr supervisor installation failed:$\r$\n$R5" /SD IDOK
       Abort
     ${EndIf}
   ${EndIf}
