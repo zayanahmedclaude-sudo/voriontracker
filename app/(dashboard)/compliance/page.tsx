@@ -371,7 +371,7 @@ export default function CompliancePage() {
   );
 
   const sel = (id: string, label: string, value: number | null, options: number[], allowKeep: boolean, onChange: (v: number | null) => void, hint: string) => (
-    <div className="row" style={{ flexWrap: 'nowrap', padding: '12px 0', borderTop: id === 'rt-s' ? undefined : '1px solid #1F2530' }}>
+    <div className="row" style={{ flexWrap: 'nowrap', padding: '12px 0', borderTop: id === 'rt-s' ? undefined : '1px solid var(--line-soft)' }}>
       <span style={{ flex: 1 }}><label htmlFor={id} style={{ fontWeight: 500 }}>{label}</label><span className="note" style={{ display: 'block' }}>{hint}</span></span>
       <select id={id} className="in" style={{ height: 34 }} disabled={!u} value={value == null ? 'keep' : String(value)}
         onChange={(e) => onChange(e.target.value === 'keep' ? null : Number(e.target.value))}>

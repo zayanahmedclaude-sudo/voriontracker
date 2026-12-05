@@ -204,7 +204,7 @@ export default function PoliciesPage() {
         <h2>Global enforcement</h2>
         <p className="note" style={{ margin: '4px 0 6px' }}>Default behaviour for every department.</p>
         {GLOBALS.map(([k, label, desc], i) => (
-          <div key={k} className="row" style={{ flexWrap: 'nowrap', padding: '12px 0', ...(i ? { borderTop: '1px solid #1F2530' } : {}) }}>
+          <div key={k} className="row" style={{ flexWrap: 'nowrap', padding: '12px 0', ...(i ? { borderTop: '1px solid var(--line-soft)' } : {}) }}>
             <div style={{ flex: 1 }}><div style={{ fontWeight: 500 }}>{label}</div><div className="note">{desc}</div></div>
             <Switch on={policy[k]} onChange={() => void toggleGlobal(k)} label={label} disabled={!canManage || loading} />
           </div>

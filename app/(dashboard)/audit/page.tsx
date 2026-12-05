@@ -83,7 +83,7 @@ export default function AuditPage() {
 
       {repeats.size > 0 && (
         <div className="card pad row" style={{ flexWrap: 'wrap', gap: 12 }}>
-          <Icon name="alert" size={16} color="#FFC65C" />
+          <Icon name="alert" size={16} color="var(--warning)" />
           <span style={{ flex: 1, minWidth: 220, fontSize: 13.5 }}>
             <b style={{ fontWeight: 600 }}>{repeats.size} repeated {repeats.size === 1 ? 'export' : 'exports'}.</b>{' '}
             The same person exported the same range again within an hour. Usually a retry; worth a glance if it keeps happening.

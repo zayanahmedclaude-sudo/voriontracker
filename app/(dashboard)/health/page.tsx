@@ -22,11 +22,11 @@ const COLORS = {
   faint: 'var(--mute)',
   accent: 'var(--lime)',
   ok: 'var(--green)',
-  okSoft: '#16261A',
+  okSoft: 'var(--success-soft)',
   warn: 'var(--amber)',
-  warnSoft: '#2A2213',
-  bad: '#FF9A9A',
-  badSoft: '#2C1618',
+  warnSoft: 'var(--warning-soft)',
+  bad: 'var(--danger)',
+  badSoft: 'var(--danger-soft)',
   track: 'var(--s3)',
 };
 
@@ -63,7 +63,7 @@ function Panel({ title, children, aside }: { title: string; children: React.Reac
 }
 
 function Stat({ label, value, hint, state = 'none' }: { label: string; value: React.ReactNode; hint?: string; state?: 'ok' | 'warn' | 'bad' | 'none' }) {
-  const color = state === 'ok' ? undefined : state === 'warn' ? 'var(--amber)' : state === 'bad' ? '#FF9A9A' : undefined;
+  const color = state === 'ok' ? undefined : state === 'warn' ? 'var(--amber)' : state === 'bad' ? 'var(--danger)' : undefined;
   return (
     <div style={{ minWidth: 0 }}>
       <div className="note">{label}</div>
@@ -178,7 +178,7 @@ export default function HealthPage() {
       </div>
 
       {loadError && (
-        <div className="card row" style={{ gap: 12, padding: '12px 16px', borderColor: '#4A2A2E', background: '#1E1214', color: '#FF9A9A', fontWeight: 600 }}>
+        <div className="card row" style={{ gap: 12, padding: '12px 16px', borderColor: 'var(--danger-line)', background: 'var(--danger-soft)', color: 'var(--danger)', fontWeight: 600 }}>
           {loadError}. {report ? 'Showing the last successful check below.' : ''}
         </div>
       )}

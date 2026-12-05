@@ -590,7 +590,7 @@ export default function LiveMonitorPage() {
               <div style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', padding: 24, textAlign: 'center' }}>
                 <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14 }}>
                   {isConnectingStream && <span className="spin" aria-hidden="true" />}
-                  <span className="sub" style={{ color: streamError || recordingError ? '#FF9A9A' : undefined }}>{stateText}</span>
+                  <span className="sub" style={{ color: streamError || recordingError ? 'var(--danger)' : undefined }}>{stateText}</span>
                   {!isConnectingStream && (
                     <button type="button" className="btn sm" onClick={() => void connectToEmployee(selectedEmployee)}>
                       <Icon name="refresh" size={14} />Try again
@@ -625,7 +625,7 @@ export default function LiveMonitorPage() {
             </div>
             <div>
               <div className="note">Now</div>
-              <p style={{ margin: '6px 0 0', fontSize: 13, color: '#D5DAE3' }}>
+              <p style={{ margin: '6px 0 0', fontSize: 13, color: 'var(--ink2)' }}>
                 {selAgent?.activeApp ? `Working in ${selAgent.activeApp}.` : 'No active app reported.'}
               </p>
             </div>
@@ -658,7 +658,7 @@ export default function LiveMonitorPage() {
             const label = getActivityLabel(a.status, a.online, a.pendingScreenshots);
             return (
               <article key={a.employeeId} className="card" style={{ overflow: 'hidden', ...(on ? { borderColor: 'var(--lime)' } : {}) }}>
-                <div className="scr" style={{ aspectRatio: '16/9', padding: 0, ...(off ? { background: '#131821' } : {}) }}>
+                <div className="scr" style={{ aspectRatio: '16/9', padding: 0, ...(off ? { background: 'var(--s1)' } : {}) }}>
                   {a.lastUrl ? (
                     <img src={a.lastUrl} alt={`Latest screen from ${a.name}`} style={{ width: '100%', height: '100%', objectFit: 'cover', opacity: off ? 0.45 : 1 }} />
                   ) : (

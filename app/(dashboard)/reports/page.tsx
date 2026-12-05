@@ -146,7 +146,7 @@ export default function ReportsPage() {
         </div>
       </div>
 
-      {error && <div className="card empty" style={{ color: '#FF9A9A' }}>{error}</div>}
+      {error && <div className="card empty" style={{ color: 'var(--danger)' }}>{error}</div>}
 
       <section className="card pad">
         <p className="disp" style={{ margin: 0, fontSize: 18, lineHeight: 1.5, fontWeight: 500 }}>

@@ -45,7 +45,7 @@ function Trend({ cur, prev }: { cur: number; prev: number }) {
   if (!prev) return <span className="mono" style={{ color: 'var(--ink2)' }}>New</span>;
   const pct = Math.round(((cur - prev) / prev) * 100);
   if (pct === 0) return <span className="mono" style={{ color: 'var(--ink2)' }}>0%</span>;
-  return <span className="mono" style={{ color: pct > 0 ? 'var(--green)' : '#FF9A9A' }}>{pct > 0 ? '▲' : '▼'} {Math.abs(pct)}%</span>;
+  return <span className="mono" style={{ color: pct > 0 ? 'var(--green)' : 'var(--danger)' }}>{pct > 0 ? '▲' : '▼'} {Math.abs(pct)}%</span>;
 }
 
 export default function AiUsagePage() {

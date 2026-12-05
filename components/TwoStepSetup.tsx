@@ -78,7 +78,7 @@ export function TwoStepSetup({ token, mfaToken, onDone }: {
         <input id="mfa-c" className="in mono" style={{ height: 46, fontSize: 18, letterSpacing: '.2em', maxWidth: 220 }} inputMode="numeric" autoComplete="one-time-code"
           value={code} onChange={(e) => setCode(e.target.value.replace(/[^0-9 ]/g, '').slice(0, 7))} placeholder="123 456" />
       </div>
-      {error && <div style={{ color: '#FFB4B4', fontSize: 13 }} role="alert">{error}</div>}
+      {error && <div style={{ color: 'var(--danger)', fontSize: 13 }} role="alert">{error}</div>}
       <button type="submit" className="btn p" style={{ alignSelf: 'flex-start' }} disabled={busy || code.replace(/\s/g, '').length < 6}>{busy ? 'Checking…' : 'Turn on'}</button>
     </form>
   );

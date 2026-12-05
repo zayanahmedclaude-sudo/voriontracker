@@ -177,7 +177,7 @@ export function UIProvider({ commands, children }: { commands: Command[]; childr
       <div className="toasts" role="status" aria-live="polite">
         {toasts.map((t) => (
           <div className="toast" key={t.id}>
-            <Icon name={t.kind === 'warn' ? 'alert' : 'check'} size={16} color={t.kind === 'warn' ? '#FFC65C' : '#D4F65A'} />
+            <Icon name={t.kind === 'warn' ? 'alert' : 'check'} size={16} color={t.kind === 'warn' ? 'var(--warning)' : '#D4F65A'} />
             <span>{t.msg}</span>
           </div>
         ))}

@@ -23,10 +23,10 @@ type Req = { id: string; module: string; module_label: string; page?: string | n
 type Tab = 'Roles' | 'Requests';
 
 const TONES: Record<string, [string, string]> = {
-  superadmin: ['#1F2A0E', '#D4F65A'], admin: ['#132235', '#7AB8FF'], hr: ['#2A2213', '#FFC65C'], executive: ['#1E1A2E', '#C9B8FF'],
-  client: ['#14261C', '#5BE49B'], qa_manager: ['#2C1618', '#FF9A9A'], qa_lead: ['#2C1618', '#FF9A9A'], qa: ['#2C1618', '#FF9A9A'], employee: ['#1A202B', '#A8B0BF'],
+  superadmin: ['var(--daylight-soft)', 'var(--daylight-text)'], admin: ['var(--info-soft)', 'var(--info)'], hr: ['var(--warning-soft)', 'var(--warning)'], executive: ['var(--dusk-soft)', 'var(--dusk)'],
+  client: ['var(--success-soft)', 'var(--success)'], qa_manager: ['var(--danger-soft)', 'var(--danger)'], qa_lead: ['var(--danger-soft)', 'var(--danger)'], qa: ['var(--danger-soft)', 'var(--danger)'], employee: ['var(--s2)', 'var(--ink2)'],
 };
-const tone = (r: RoleRow) => (r.isCustom ? ['#1D2430', '#F1F3F6'] : TONES[r.key] || ['#1D2430', '#F1F3F6']);
+const tone = (r: RoleRow) => (r.isCustom ? ['var(--s3)', 'var(--ink)'] : TONES[r.key] || ['var(--s3)', 'var(--ink)']);
 const CODES: Record<string, string> = { superadmin: 'SA', admin: 'AD', hr: 'HR', executive: 'EX', client: 'CL', qa_manager: 'QM', qa_lead: 'QL', qa: 'QA', employee: 'EM' };
 /** Two-letter badge, like the prototype (AD, HR, EM…). */
 const code = (r: { key: string; name: string }) => CODES[r.key] || (r.name.trim().includes(' ') ? initials(r.name) : r.name.trim().slice(0, 2).toUpperCase());
@@ -176,7 +176,7 @@ function RolesPage() {
               {MODULES.map((m) => (
                 <tr key={m.key}><td>{m.label}</td>{roles.map((r) => {
                   const v = r.permissions[m.key] || '';
-                  return <td key={r.key} className="mono" style={{ textAlign: 'center', color: v ? 'var(--lime)' : '#4A5263' }}>{(v || '—').toUpperCase()}</td>;
+                  return <td key={r.key} className="mono" style={{ textAlign: 'center', color: v ? 'var(--lime)' : 'var(--line-strong)' }}>{(v || '—').toUpperCase()}</td>;
                 })}</tr>
               ))}
             </tbody>
@@ -226,12 +226,12 @@ function RolesPage() {
       <Chips value={tab} onChange={setTab} options={[['Roles', roles.length], ['Requests', pending.length || undefined]] as const} />
 
       {!migrated && (
-        <div className="card row" style={{ gap: 12, padding: '12px 16px', borderColor: '#4A3A18', background: '#1A160D' }}>
-          <Icon name="alert" size={18} color="#FFC65C" />
+        <div className="card row" style={{ gap: 12, padding: '12px 16px', borderColor: 'color-mix(in srgb, var(--warning) 35%, transparent)', background: 'var(--warning-soft)' }}>
+          <Icon name="alert" size={18} color="var(--warning)" />
           <span style={{ flex: 1, fontSize: 13.5 }}>Editing roles needs the database update in <span className="mono">migrations/20261203_roles_settings_security.sql</span>. Until it’s applied, everyone keeps their built-in rights.</span>
         </div>
       )}
-      {error && <div className="card empty" style={{ color: '#FF9A9A' }}>{error}</div>}
+      {error && <div className="card empty" style={{ color: 'var(--danger)' }}>{error}</div>}
 
       {tab === 'Requests' ? (
         <section className="card">
@@ -266,7 +266,7 @@ function RolesPage() {
                     <span style={{ fontWeight: 500 }}>{r.name}</span>
                     <span className="note">{r.scope} · {r.people.length} {r.people.length === 1 ? 'person' : 'people'}{r.edited && !r.isCustom ? ' · edited' : ''}</span>
                   </span>
-                  {r.locked && <Icon name="lock" size={13} color="#8A93A5" />}
+                  {r.locked && <Icon name="lock" size={13} color="var(--mute)" />}
                 </button>
               );
             })}
@@ -322,7 +322,7 @@ function RolesPage() {
                                       style={sel.locked ? { opacity: 0.55 } : undefined} onClick={() => toggle(m.key, o)}>
                                       <Icon name="check" size={14} color="#0C0F14" />
                                     </button>
-                                  ) : <span style={{ color: '#4A5263' }} aria-label="Not available for this role" title={m.ops.includes(o) ? 'Not available for this role type' : 'Not applicable'}>—</span>}
+                                  ) : <span style={{ color: 'var(--line-strong)' }} aria-label="Not available for this role" title={m.ops.includes(o) ? 'Not available for this role type' : 'Not applicable'}>—</span>}
                                 </td>
                               ))}
                               <td style={{ textAlign: 'center' }}>{allowed && <button type="button" className="btn sm" disabled={sel.locked || !migrated} onClick={() => toggleAll(m.key)}>{allOn ? 'None' : 'All'}</button>}</td>
@@ -340,7 +340,7 @@ function RolesPage() {
                   ['blurScreenshots', 'Blur screenshots', 'Screenshots open blurred for this role until someone turns the blur off.'],
                   ['require2fa', 'Require two-step sign-in', 'People in this role must use an authenticator app code at every sign-in.'],
                 ] as const).map(([k, l, d], i) => (
-                  <div key={k} className="row" style={{ flexWrap: 'nowrap', padding: '12px 0', ...(i ? { borderTop: '1px solid #1F2530' } : {}) }}>
+                  <div key={k} className="row" style={{ flexWrap: 'nowrap', padding: '12px 0', ...(i ? { borderTop: '1px solid var(--line-soft)' } : {}) }}>
                     <div style={{ flex: 1 }}><div style={{ fontWeight: 500 }}>{l}</div><div className="note">{d}</div></div>
                     <Switch on={sel.locked ? true : cur[k]} onChange={(v) => setDraft({ ...cur, [k]: v })} label={l} disabled={sel.locked || !migrated} />
                   </div>

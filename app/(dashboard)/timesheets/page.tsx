@@ -203,7 +203,7 @@ export default function TimesheetsPage() {
                         <span className="sub">Captured {r.screenshot_captured_at ? when(r.screenshot_captured_at) : ''}{r.screenshot_app ? ` · ${r.screenshot_app}` : ''}. Deleting a screenshot never deletes tracked time.</span>
                       </div>
                     )}
-                    {r.reason && <span className="sub" style={{ color: '#D5DAE3' }}>“{r.reason}”</span>}
+                    {r.reason && <span className="sub" style={{ color: 'var(--ink2)' }}>“{r.reason}”</span>}
                     {(r.history || []).length > 0 && <span className="note">{(r.history || []).map((h) => `${h.t} · ${when(h.at)}`).join(' → ')}</span>}
                     {r.status !== 'pending' && r.decided_at && !(r.history || []).length && (
                       <span className="note">{r.status === 'cancelled' ? 'Withdrawn' : `${label} by ${r.decided_by_name || 'someone'}`} · {when(r.decided_at)}{r.decision_note ? ` · “${r.decision_note}”` : ''}</span>

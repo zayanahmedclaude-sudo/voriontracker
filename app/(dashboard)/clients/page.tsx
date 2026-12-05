@@ -314,7 +314,7 @@ export default function ClientsPage() {
                 ))}
                 {c.members.length > 6 && <span className="note" style={{ marginLeft: 6 }}>+{c.members.length - 6}</span>}
               </div>
-              <div className="row" style={{ borderTop: '1px solid #1F2530', paddingTop: 12 }}>
+              <div className="row" style={{ borderTop: '1px solid var(--line-soft)', paddingTop: 12 }}>
                 {data.can.u && <button type="button" className="btn sm" onClick={() => editClient(c)}>Rates and rules</button>}
                 {data.can.u && <button type="button" className="btn sm" onClick={() => editAgents(c)}>Agents</button>}
                 {data.can.c && <button type="button" className="btn sm p" onClick={() => createInvoice(c)}>Create invoice</button>}

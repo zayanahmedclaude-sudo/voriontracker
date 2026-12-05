@@ -116,7 +116,7 @@ export default function ReviewPage() {
         <div className="row"><Seg options={['Open', 'Done', 'All'] as const} value={tab} onChange={(t) => { setTab(t); setSelId(''); }} label="Show" /></div>
       </div>
 
-      {error && <div className="card empty" style={{ color: '#FF9A9A' }}>{error}</div>}
+      {error && <div className="card empty" style={{ color: 'var(--danger)' }}>{error}</div>}
 
       <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(min(100%,260px),1fr))' }}>
         <section style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>

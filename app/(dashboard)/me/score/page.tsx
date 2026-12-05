@@ -52,7 +52,7 @@ export default function MyScorePage() {
         <section className="card pad row" style={{ gap: 20, flexWrap: 'nowrap' }}>
           <div className="ring">
             <svg width="120" height="120" viewBox="0 0 120 120" aria-hidden="true">
-              <circle cx="60" cy="60" r="50" fill="none" stroke="#252C39" strokeWidth="11" />
+              <circle cx="60" cy="60" r="50" fill="none" style={{ stroke: 'var(--line)' }} strokeWidth="11" />
               <circle cx="60" cy="60" r="50" fill="none" stroke="#D4F65A" strokeWidth="11" strokeLinecap="round" strokeDasharray={`${Math.round((score / 100) * 314)} 314`} transform="rotate(-90 60 60)" />
             </svg>
             <span className="disp" style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', fontSize: 28, fontWeight: 600 }}>{score}</span>

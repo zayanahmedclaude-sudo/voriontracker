@@ -153,7 +153,7 @@ export default function ProjectsPage() {
                 )) : <div className="empty">No matching time in this range.</div>}
                 {p.people.length > 0 && <div className="li note" style={{ flexWrap: 'wrap' }}>Top: {p.people.slice(0, 4).map((x) => `${x.name} ${hm(x.min)}`).join(' · ')}</div>}
               </div>
-              <div className="hd" style={{ borderTop: '1px solid #1F2530', borderBottom: 0 }}>
+              <div className="hd" style={{ borderTop: '1px solid var(--line-soft)', borderBottom: 0 }}>
                 <div className="row" style={{ gap: 6 }}>
                   {data.can.c && <button type="button" className="btn sm" onClick={() => taskModal(p)}><Icon name="plus" size={12} />Task</button>}
                   <button type="button" className="btn sm" onClick={() => csv(p)}><Icon name="download" size={12} />CSV</button>

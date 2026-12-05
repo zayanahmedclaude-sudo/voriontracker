@@ -247,9 +247,9 @@ export default function BriefingPage() {
           {rows.length ? (
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5,minmax(0,1fr))', gap: 8 }}>
               {rows.map((p) => {
-                const c = p.current_status === 'working' ? ['#16261A', '#5BE49B', '#21402A']
-                  : p.current_status === 'idle' || p.current_status === 'on_break' ? ['#2A2213', '#FFC65C', '#4A3A18']
-                  : ['#131821', '#6B7486', '#252C39'];
+                const c = p.current_status === 'working' ? ['var(--success-soft)', 'var(--success)', 'color-mix(in srgb, var(--success) 35%, transparent)']
+                  : p.current_status === 'idle' || p.current_status === 'on_break' ? ['var(--warning-soft)', 'var(--warning)', 'color-mix(in srgb, var(--warning) 35%, transparent)']
+                  : ['var(--s1)', 'var(--placeholder)', 'var(--line)'];
                 return (
                   <button key={p.id} type="button" onClick={() => person(p)} title={p.name} aria-label={`${p.name}, ${p.current_status}`}
                     style={{ aspectRatio: '1', borderRadius: 10, fontSize: 11.5, fontWeight: 600, background: c[0], color: c[1], border: `1px solid ${c[2]}` }}>

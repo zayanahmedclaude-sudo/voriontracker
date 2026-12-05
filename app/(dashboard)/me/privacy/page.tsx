@@ -110,8 +110,8 @@ export default function PrivacyPage() {
           {tracked.map((t) => <div key={t} className="row" style={{ flexWrap: 'nowrap', alignItems: 'flex-start', gap: 10, fontSize: 13.5 }}><Icon name="check" size={16} color="#5BE49B" /><span>{t}</span></div>)}
         </section>
         <section className="card pad" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <h2 style={{ color: '#FF9A9A' }}>What’s never tracked</h2>
-          {never.map((t) => <div key={t} className="row" style={{ flexWrap: 'nowrap', alignItems: 'flex-start', gap: 10, fontSize: 13.5 }}><Icon name="x" size={16} color="#FF9A9A" /><span>{t}</span></div>)}
+          <h2 style={{ color: 'var(--danger)' }}>What’s never tracked</h2>
+          {never.map((t) => <div key={t} className="row" style={{ flexWrap: 'nowrap', alignItems: 'flex-start', gap: 10, fontSize: 13.5 }}><Icon name="x" size={16} color="var(--danger)" /><span>{t}</span></div>)}
         </section>
       </div>
       <section className="card">
@@ -119,7 +119,7 @@ export default function PrivacyPage() {
           {rows.map(([l, v]) => (
             <div key={l} className="li" style={{ alignItems: 'flex-start' }}>
               <b style={{ fontWeight: 500, width: 220, flex: 'none' }}>{l}</b>
-              <span className="sub" style={{ flex: 1, color: '#D5DAE3' }}>{v}</span>
+              <span className="sub" style={{ flex: 1, color: 'var(--ink2)' }}>{v}</span>
             </div>
           ))}
         </div>

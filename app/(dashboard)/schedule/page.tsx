@@ -131,7 +131,7 @@ export default function SchedulePage() {
           { label: 'Scheduled', value: String(rows.filter((r) => r.shift.kind === 'shift').length), delta: leave ? `${leave} on leave` : undefined, deltaColor: 'var(--ink2)' },
           { label: 'On time', value: String(n('On time') + n('In progress')), valueColor: 'var(--green)' },
           { label: 'Late · left early', value: `${n('Late')} · ${n('Left early')}`, valueColor: 'var(--amber)' },
-          { label: 'Absent', value: String(n('Absent')), valueColor: '#FF9A9A' },
+          { label: 'Absent', value: String(n('Absent')), valueColor: 'var(--danger)' },
           { label: 'Schedule adherence', value: avg == null ? '—' : `${avg}%`, delta: 'target 90%', deltaColor: 'var(--ink2)' },
         ]} />
         <section className="card">
@@ -150,7 +150,7 @@ export default function SchedulePage() {
                       <td className="sub">{a.checkIn ? `${time(a.checkIn, p.shift.timeZone)}${a.lateMin > 10 ? ` · ${a.lateMin} min late` : ''}` : a.status === 'Absent' ? 'No check-in' : '—'}</td>
                       <td><span className={`pill ${a.tone}`}>{a.status}</span>{p.shift.excused && <span className="note"> · excused</span>}</td>
                       <td className="sub">{a.breakMin ? `${a.breakMin} min` : '—'}</td>
-                      <td className="mono" style={{ textAlign: 'right', color: adh == null ? 'inherit' : adh >= 90 ? 'var(--green)' : adh >= 75 ? 'var(--amber)' : '#FF9A9A' }}>{adh == null ? '—' : `${adh}%`}</td>
+                      <td className="mono" style={{ textAlign: 'right', color: adh == null ? 'inherit' : adh >= 90 ? 'var(--green)' : adh >= 75 ? 'var(--amber)' : 'var(--danger)' }}>{adh == null ? '—' : `${adh}%`}</td>
                       <td style={{ textAlign: 'right' }}>
                         {today.canEdit && a.status === 'Absent' && <button type="button" className="btn sm" onClick={() => markLeave(p, today.date)}>Mark leave</button>}
                         {today.canEdit && (a.status === 'Late' || a.status === 'Left early') && !p.shift.excused && <button type="button" className="btn sm" onClick={() => excuse(p, today.date, a.status)}>Excuse</button>}
@@ -277,8 +277,8 @@ export default function SchedulePage() {
                           aria-label={`${p.name}, ${longDay(week.dates[i])}: ${cell(s, week.dates[i])}`}
                           style={{
                             width: '100%', minWidth: 124, height: 34, borderRadius: 7, fontSize: 11.5,
-                            border: `1px ${s.kind === 'off' ? 'dashed var(--line2)' : 'solid #3A4150'}`,
-                            background: s.kind === 'off' ? 'transparent' : s.kind === 'leave' ? '#2A2213' : '#1D2430',
+                            border: `1px ${s.kind === 'off' ? 'dashed var(--line2)' : 'solid var(--line2)'}`,
+                            background: s.kind === 'off' ? 'transparent' : s.kind === 'leave' ? 'var(--warning-soft)' : 'var(--s3)',
                             color: s.kind === 'off' ? 'var(--mute)' : s.kind === 'leave' ? 'var(--amber)' : 'var(--ink)',
                             fontWeight: s.source === 'day' ? 600 : 400,
                           }}>{cell(s, week.dates[i])}</button>
@@ -289,7 +289,7 @@ export default function SchedulePage() {
               </tbody>
             </table>
           </div>
-          <div className="hd" style={{ borderTop: '1px solid #1F2530', borderBottom: 0 }}>
+          <div className="hd" style={{ borderTop: '1px solid var(--line-soft)', borderBottom: 0 }}>
             <span className="note">Coverage per day: {week.dates.map((d, i) => `${dayHead(d)} ${cover[i]}`).join(' · ')}. Bold shifts were changed for that day.</span>
           </div>
         </section>
